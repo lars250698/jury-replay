@@ -1,5 +1,6 @@
 //! GPU video tiles: planar YUV frames uploaded as three R8 textures and
-//! converted to RGB (BT.709, video range) in a fragment shader.
+//! converted to RGB (BT.709, video range) in a fragment shader. The shader
+//! also rounds the picture's corners to match the tile's frame.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,6 +13,9 @@ const SHADER: &str = r#"
 struct Params {
     linearize: u32,
     dim: f32,
+    // Tile size and corner radius in physical pixels.
+    size: vec2<f32>,
+    radius: f32,
 };
 
 @group(0) @binding(0) var tex_y: texture_2d<f32>;
@@ -53,7 +57,13 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     if (params.linearize != 0u) {
         rgb = to_linear(rgb);
     }
-    return vec4<f32>(rgb, 1.0);
+    // Rounded corners: signed distance to a rounded rectangle, with a
+    // one-pixel soft edge. Premultiplied alpha, like egui.
+    let half = params.size * 0.5;
+    let q = abs(in.uv * params.size - half) - (half - vec2<f32>(params.radius));
+    let d = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - params.radius;
+    let a = clamp(0.5 - d, 0.0, 1.0);
+    return vec4<f32>(rgb * a, a);
 }
 "#;
 
@@ -62,7 +72,9 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
 struct Params {
     linearize: u32,
     dim: f32,
-    _pad: [u32; 2],
+    size: [f32; 2],
+    radius: f32,
+    _pad: [u32; 3],
 }
 
 struct TileTextures {
@@ -149,7 +161,12 @@ impl VideoRenderer {
                 module: &module,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
-                targets: &[Some(rs.target_format.into())],
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: rs.target_format,
+                    // The rounded corners are transparent.
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
             }),
             multiview_mask: None,
             cache: None,
@@ -170,7 +187,7 @@ impl VideoRenderer {
         rs.renderer.write().callback_resources.insert(r);
     }
 
-    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tile: usize, img: &YuvImage, dim: f32) {
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tile: usize, img: &YuvImage) {
         let size = (img.width, img.height, img.chroma_width, img.chroma_height);
         if self.tiles.get(&tile).map(|t| t.size) != Some(size) {
             let mk = |w: usize, h: usize| {
@@ -224,16 +241,26 @@ impl VideoRenderer {
         write(&t.y, &img.y, size.0, size.1);
         write(&t.u, &img.u, size.2, size.3);
         write(&t.v, &img.v, size.2, size.3);
-        let p = Params { linearize: self.linearize as u32, dim, _pad: [0; 2] };
-        queue.write_buffer(&t.params, 0, bytemuck::bytes_of(&p));
+    }
+
+    /// Per-frame settings: the tile's size changes while it zooms.
+    fn set_params(&self, queue: &wgpu::Queue, tile: usize, dim: f32, size: [f32; 2], radius: f32) {
+        if let Some(t) = self.tiles.get(&tile) {
+            let p = Params { linearize: self.linearize as u32, dim, size, radius, _pad: [0; 3] };
+            queue.write_buffer(&t.params, 0, bytemuck::bytes_of(&p));
+        }
     }
 }
 
-/// Paint callback for one tile. `frame` is set only when a new frame must be uploaded.
+/// Paint callback for one tile. `frame` is set only when a new frame must be
+/// uploaded. `size` is the tile's size and `radius` its corner radius, both
+/// in points.
 pub struct TileCallback {
     pub tile: usize,
     pub frame: Option<Arc<playback::Picture>>,
     pub dim: f32,
+    pub size: egui::Vec2,
+    pub radius: f32,
 }
 
 impl egui_wgpu::CallbackTrait for TileCallback {
@@ -241,13 +268,16 @@ impl egui_wgpu::CallbackTrait for TileCallback {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        _sd: &egui_wgpu::ScreenDescriptor,
+        sd: &egui_wgpu::ScreenDescriptor,
         _enc: &mut wgpu::CommandEncoder,
         res: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        if let (Some(img), Some(r)) = (&self.frame, res.get_mut::<VideoRenderer>()) {
-            r.upload(device, queue, self.tile, &img.image, self.dim);
+        let Some(r) = res.get_mut::<VideoRenderer>() else { return Vec::new() };
+        if let Some(img) = &self.frame {
+            r.upload(device, queue, self.tile, &img.image);
         }
+        let ppp = sd.pixels_per_point;
+        r.set_params(queue, self.tile, self.dim, [self.size.x * ppp, self.size.y * ppp], self.radius * ppp);
         Vec::new()
     }
 

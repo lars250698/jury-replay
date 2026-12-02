@@ -153,7 +153,7 @@ impl JuryScreen {
         if let Some(p) = &picture {
             let upload = (self.uploaded[idx] != Some(p.id)).then(|| p.clone());
             self.uploaded[idx] = Some(p.id);
-            painter.add(egui_wgpu::Callback::new_paint_callback(rect, video::TileCallback { tile: idx, frame: upload, dim: 1.0 }));
+            painter.add(egui_wgpu::Callback::new_paint_callback(rect, video::TileCallback { tile: idx, frame: upload, dim: 1.0, size: rect.size(), radius: 6.0 }));
         }
         let message = match () {
             _ if v.mode == Mode::Live && !cam.has_signal => Some(tr("No signal")),
