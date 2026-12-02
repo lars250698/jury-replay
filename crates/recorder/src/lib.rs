@@ -568,6 +568,16 @@ mod tests {
     use super::*;
     use codec::{Decoder, Scale, YuvImage};
 
+    /// Waits until `done` holds, at most `limit`. Tests wait for what they
+    /// need instead of a fixed time: shared CI machines can be several times
+    /// slower than a desk computer. The assertions afterwards still check.
+    fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + limit;
+        while !done() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn records_synthetic_inputs_into_rings() {
         let cfg = RecorderConfig { window: Duration::from_secs(2), ..Default::default() };
@@ -578,8 +588,13 @@ mod tests {
             })
             .collect();
         let mut rec = Recorder::start(&cfg, inputs, None).unwrap();
-        std::thread::sleep(Duration::from_millis(1200));
         let rings: Vec<_> = rec.inputs.iter().map(|i| i.ring.clone()).collect();
+        wait_until(Duration::from_secs(10), || {
+            rings.iter().all(|r| {
+                let st = r.stats();
+                st.frames >= 25 && st.span() >= Duration::from_millis(700)
+            })
+        });
         assert!(rec.inputs.iter().all(|i| i.live_frame().is_some()));
         rec.stop();
 
@@ -588,7 +603,6 @@ mod tests {
         let mut buf = Vec::new();
         for ring in rings {
             let st = ring.stats();
-            // ~1.2 s at 30 fps; allow for thread start-up.
             assert!(st.frames >= 25, "only {} frames", st.frames);
             assert!(st.span() >= Duration::from_millis(700), "span {:?}", st.span());
             assert_eq!(st.rejected_not_monotonic, 0);
@@ -686,29 +700,30 @@ mod tests {
 
     #[test]
     fn capture_restarts_after_a_panic() {
-        // Keep the test output quiet.
+        // Keep this test's own panics out of the output. The hook is shared
+        // by all tests running at the same time, so other panics (a failing
+        // assertion elsewhere) are still reported.
         let prev = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
+        std::panic::set_hook(Box::new(move |info| {
+            if !panic_message(info.payload()).starts_with("test panic") {
+                prev(info);
+            }
+        }));
         let cfg = RecorderConfig { window: Duration::from_secs(2), ..Default::default() };
         let stop = Arc::new(AtomicBool::new(false));
         let src = Box::new(Flaky { inner: SyntheticSource::new(64, 64, 50, 1), n: 0 });
         let ic = InputConfig { label: String::new(), source: SourceKind::Synthetic { width: 64, height: 64, fps: 50, camera: 1 } };
         let mut input = spawn_input(0, ic, src, cfg, stop.clone());
-        // Wait for two restarts and 40 frames (more than two runs of 19
-        // frames between panics, so recording went on after both). Polled
-        // with a generous limit, not a fixed time: shared CI machines can be
-        // several times slower than a desk computer.
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while std::time::Instant::now() < deadline
-            && (input.stats.restarts.load(Ordering::Relaxed) < 2 || input.stats.encoded.load(Ordering::Relaxed) < 40)
-        {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        // Two restarts and 40 frames: more than two runs of 19 frames
+        // between panics, so recording went on after both.
+        wait_until(Duration::from_secs(10), || {
+            input.stats.restarts.load(Ordering::Relaxed) >= 2 && input.stats.encoded.load(Ordering::Relaxed) >= 40
+        });
         stop.store(true, Ordering::Relaxed);
         for t in input.threads.drain(..) {
             t.join().unwrap();
         }
-        std::panic::set_hook(prev);
+        drop(std::panic::take_hook()); // back to the default hook
         let restarts = input.stats.restarts.load(Ordering::Relaxed);
         let encoded = input.stats.encoded.load(Ordering::Relaxed);
         assert!(restarts >= 2, "restarts {restarts}");
@@ -746,7 +761,10 @@ mod tests {
         let cfg = RecorderConfig { window: Duration::from_secs(2), bytes_per_pixel: 0.01, ..Default::default() };
         let ic = InputConfig { label: String::new(), source: SourceKind::Synthetic { width: 320, height: 180, fps: 50, camera: 1 } };
         let rec = Recorder::start(&cfg, vec![ic], None).unwrap();
-        std::thread::sleep(Duration::from_millis(4500));
+        wait_until(Duration::from_secs(20), || {
+            rec.inputs[0].stats.buffer_grown.load(Ordering::Relaxed) >= 1
+                && rec.inputs[0].ring.stats().span() >= Duration::from_millis(1900)
+        });
         let st = rec.inputs[0].ring.stats();
         assert!(rec.inputs[0].stats.buffer_grown.load(Ordering::Relaxed) >= 1);
         assert!(st.span() >= Duration::from_millis(1900), "span {:?}", st.span());
