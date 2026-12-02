@@ -58,6 +58,7 @@ Holt die Wiedergabe die Gegenwart ein, wechselt sie von selbst zu **Live**.
 |---|---|
 | Zu einem beliebigen Moment springen | Auf die Zeitleiste klicken oder darauf ziehen. |
 | Ein Bild zurück / vor | , (Komma) und . (Punkt). Hält vorher an. Ist eine Kamera vergrößert, folgen die Schritte deren Bildern. |
+| Mit dem Mausrad durchs Video | Das Mausrad irgendwo im Fenster drehen (oder auf dem Trackpad scrollen): nach oben geht es zurück, nach unten vor, ein Bild pro Raste. Zurückdrehen aus Live hält dort an. Funktioniert, solange das Fenster vorne ist. |
 | Kamera 1–4 vergrößern | Kamera anklicken oder Tasten 1, 2, 3, 4. |
 | Wieder alle Kameras | Vergrößerte Kamera anklicken, oder 0 oder Esc. |
 

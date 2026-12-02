@@ -56,6 +56,7 @@ itself.
 |---|---|
 | Jump to any moment | Click or drag on the timeline. |
 | One frame back / forward | , (comma) and . (period). Pauses first. With one camera enlarged, the steps follow that camera's frames. |
+| Jog through the footage | Turn the mouse wheel (or scroll on the trackpad) anywhere in the window: up goes back, down goes forward, one notch per frame. Turning back from Live pauses there. Works while the window is in front. |
 | Enlarge camera 1–4 | Click the camera, or keys 1, 2, 3, 4. |
 | All cameras again | Click the enlarged camera, or 0 or Esc. |
 

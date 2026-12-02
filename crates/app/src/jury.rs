@@ -21,9 +21,6 @@ const TEXT: Color32 = Color32::from_rgb(235, 235, 240);
 const MUTED: Color32 = Color32::from_rgb(150, 150, 160);
 const WARN: Color32 = Color32::from_rgb(240, 190, 90);
 
-/// Mouse-wheel distance (points) per frame step.
-const WHEEL_STEP: f32 = 24.0;
-
 /// Animation lengths (seconds). Short on purpose: the jury must never wait
 /// for the screen; the animation only shows where a camera went.
 const ZOOM_TIME: f32 = 0.22;
@@ -54,12 +51,11 @@ pub struct ScreenSettings<'a> {
 pub struct JuryScreen {
     /// Picture id last uploaded per tile.
     uploaded: Vec<Option<u64>>,
-    wheel: f32,
 }
 
 impl JuryScreen {
     pub fn new(cameras: usize) -> Self {
-        JuryScreen { uploaded: vec![None; cameras], wheel: 0.0 }
+        JuryScreen { uploaded: vec![None; cameras] }
     }
 
     /// Draw the whole screen; returns what the jury did with the mouse.
@@ -123,18 +119,6 @@ impl JuryScreen {
                 if self.tile(ui, i, rect, v, &cams[i], fade, clickable) {
                     out.push(JuryAction::Enlarge(if enlarged == Some(i) { None } else { Some(i) }));
                 }
-            }
-            // Wheel steps frames in replay (up = back in time).
-            let scroll = ui.input(|i| i.smooth_scroll_delta().y);
-            if v.mode != Mode::Live && scroll != 0.0 && ui.rect_contains_pointer(area) {
-                self.wheel += scroll;
-                while self.wheel.abs() >= WHEEL_STEP {
-                    let dir = -self.wheel.signum();
-                    out.push(JuryAction::Engine(Action::Step(dir as i64)));
-                    self.wheel += dir * WHEEL_STEP;
-                }
-            } else {
-                self.wheel = 0.0;
             }
         });
         out

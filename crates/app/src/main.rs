@@ -25,6 +25,7 @@
 mod config;
 mod diag;
 mod i18n;
+mod jog;
 mod jury;
 mod keys;
 mod log;
@@ -72,6 +73,7 @@ struct ReplayApp {
     setup: Setup,
     health: diag::Health,
     enlarged: Option<usize>,
+    jog: jog::Jog,
     last_input: Instant,
     fullscreen: bool,
     dev: bool,
@@ -137,6 +139,7 @@ impl ReplayApp {
             setup,
             health: diag::Health::new(),
             enlarged: None,
+            jog: jog::Jog::default(),
             last_input: Instant::now(),
             dev: opts.dev,
             notice,
@@ -258,9 +261,17 @@ impl eframe::App for ReplayApp {
                     m.surrender_focus(id)
                 }
             });
-            let events = ui.input(|i| i.events.clone());
+            let (events, focused) = ui.input(|i| (i.events.clone(), i.focused));
             for a in self.keymap.actions(&events) {
                 self.apply(&ctx, a);
+            }
+            // The mouse wheel is a jog wheel anywhere in the window, while
+            // the window has focus. Stepping back from Live pauses there.
+            if focused {
+                let frames: i64 = jog::wheel_turns(&events).map(|t| self.jog.turn(t)).sum();
+                if frames != 0 {
+                    self.apply(&ctx, JuryAction::Engine(playback::Action::Step(frames)));
+                }
             }
         }
         if let Some(idle) = self.config.idle_live()
