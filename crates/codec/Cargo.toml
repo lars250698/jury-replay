@@ -8,3 +8,8 @@ publish.workspace = true
 [dependencies]
 thiserror.workspace = true
 turbojpeg-sys.workspace = true
+
+# On Windows there's no pkg-config: build libjpeg-turbo from the source
+# bundled with turbojpeg-sys (needs CMake and NASM at build time).
+[target.'cfg(windows)'.dependencies]
+turbojpeg-sys = { workspace = true, features = ["cmake"] }

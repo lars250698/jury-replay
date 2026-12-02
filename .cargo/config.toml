@@ -1,0 +1,5 @@
+[env]
+# Link libjpeg-turbo statically, so a packaged app runs on computers without
+# it (macOS: Homebrew's static library via pkg-config; Windows: built from
+# the source bundled with turbojpeg-sys, see crates/codec/Cargo.toml).
+TURBOJPEG_STATIC = "1"

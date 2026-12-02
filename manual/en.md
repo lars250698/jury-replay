@@ -76,6 +76,19 @@ itself.
 
 ## For the operator
 
+### Installing
+
+1. Install the **NDI Runtime** (free, from ndi.video/tools; it comes with
+   NDI Tools). Without it Jury Replay can't receive the cameras and says so
+   on the jury screen.
+2. Install Jury Replay:
+   - **macOS:** open the `.dmg` and drag *Jury Replay* to *Applications*.
+     The first time, right-click it → **Open** → **Open** (macOS asks once
+     because the app isn't from the App Store).
+   - **Windows:** run `Jury Replay_…_x64-setup.exe`. If Windows says
+     "Windows protected your PC", click **More info** → **Run anyway** (once).
+     It installs for the current user and adds a Start-menu entry.
+
 ### Starting
 
 Start Jury Replay on the computer that shows the jury screen. It opens in
@@ -83,6 +96,10 @@ full screen. On the very first start the settings open by themselves:
 choose the cameras, then press **Done**.
 
 The display stays on and the computer doesn't sleep while Jury Replay runs.
+
+If Jury Replay ever ends because of an internal error, it starts again by
+itself within a few seconds. The footage recorded before is lost; the
+settings show a note and the log has the details.
 
 ### Opening the settings
 
@@ -170,6 +187,7 @@ frame rate, dropped frames, buffer fill, signal losses and restarts.
 | A source is *(not on the network)* | Same as above. The name must match what vMix sends. |
 | One camera is a little ahead of the others | Inputs → raise **Sync offset** on that camera until it matches the others. |
 | The buffer holds less than its length | Diagnostics says "holds X of Y s". Right after starting it's still filling. Otherwise it grows by itself. |
+| The jury screen says **NDI isn't installed** | Install the NDI Runtime (see *Installing*), then start Jury Replay again. |
 | Something else | Diagnostics → **Show the log folder** and send the newest log file. It lists every signal loss, format change and error with the time. |
 
 ### Where things are kept

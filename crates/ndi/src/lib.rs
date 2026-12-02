@@ -5,7 +5,8 @@
 //! clear error instead.
 //!
 //! Search order for the library:
-//! 1. `JURY_REPLAY_NDI_LIB` (full path to the library file)
+//! 1. `JURY_REPLAY_NDI_LIB` (full path to the library file; when set, only
+//!    this file is tried)
 //! 2. `NDI_RUNTIME_DIR_V6` + platform library name (set by the NDI runtime installer)
 //! 3. Platform defaults (NDI SDK and runtime install locations)
 //! 4. The bare library name (system loader search path)
@@ -48,7 +49,7 @@ const LIB_NAME: &str = "libndi.so.6";
 fn candidates() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Some(p) = std::env::var_os("JURY_REPLAY_NDI_LIB") {
-        v.push(PathBuf::from(p));
+        return vec![PathBuf::from(p)];
     }
     if let Some(d) = std::env::var_os("NDI_RUNTIME_DIR_V6") {
         v.push(PathBuf::from(d).join(LIB_NAME));
@@ -65,10 +66,17 @@ fn candidates() -> Vec<PathBuf> {
         v.push("/usr/local/lib/libndi.dylib".into());
     }
     #[cfg(target_os = "windows")]
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
+    {
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
             v.push(dir.join(LIB_NAME));
         }
+        // Where the NDI 6 Runtime (also installed by NDI Tools) and the SDK
+        // put the library, in case NDI_RUNTIME_DIR_V6 isn't set for this user.
+        let pf = std::env::var_os("ProgramFiles").map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);
+        v.push(pf.join(r"NDI\NDI 6 Runtime\v6").join(LIB_NAME));
+        v.push(pf.join(r"NDI\NDI 6 SDK\Bin\x64").join(LIB_NAME));
     }
     v.push(LIB_NAME.into());
     v

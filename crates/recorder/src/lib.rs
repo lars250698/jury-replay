@@ -138,9 +138,9 @@ impl InputStats {
     }
 }
 
-/// Memory used by this process in bytes (physical footprint on macOS, peak
-/// resident size on other Unix systems; `None` where not available yet, e.g.
-/// Windows).
+/// Memory used by this process in bytes: the physical footprint on macOS,
+/// the private bytes (commit charge) on Windows, the peak resident size on
+/// other Unix systems.
 pub fn process_memory_bytes() -> Option<u64> {
     // The physical footprint (what Activity Monitor shows as "Memory"): unlike
     // the resident size it includes memory macOS has compressed or swapped,
@@ -161,11 +161,23 @@ pub fn process_memory_bytes() -> Option<u64> {
             return Some(ru.ru_maxrss as u64 * 1024);
         }
     }
+    // Private bytes: like the macOS footprint, it counts what the process
+    // holds whether it is in RAM or paged out, so it doesn't swing.
+    #[cfg(windows)]
+    // SAFETY: the struct is plain data; cb tells the call its size.
+    unsafe {
+        use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut c: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        if K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c as *mut _ as *mut PROCESS_MEMORY_COUNTERS, c.cb) != 0 {
+            return Some(c.PrivateUsage as u64);
+        }
+    }
     None
 }
 
 /// CPU time used by this process so far (all threads, user + system).
-/// `None` where not available yet (Windows).
 pub fn process_cpu_time() -> Option<Duration> {
     #[cfg(unix)]
     // SAFETY: getrusage fills the struct we pass.
@@ -176,10 +188,23 @@ pub fn process_cpu_time() -> Option<Duration> {
             return Some(Duration::from_micros(us(ru.ru_utime) + us(ru.ru_stime)));
         }
     }
+    #[cfg(windows)]
+    // SAFETY: GetProcessTimes fills the four FILETIMEs we pass.
+    unsafe {
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+        if GetProcessTimes(GetCurrentProcess(), &mut created, &mut exited, &mut kernel, &mut user) != 0 {
+            // FILETIME counts 100 ns units.
+            let units = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+            return Some(Duration::from_nanos((units(kernel) + units(user)) * 100));
+        }
+    }
     None
 }
 
-/// Installed RAM in bytes. `None` where not available yet (Windows).
+/// Installed RAM in bytes.
 pub fn physical_memory_bytes() -> Option<u64> {
     #[cfg(target_os = "macos")]
     // SAFETY: hw.memsize is a u64; sysctlbyname writes at most `len` bytes.
@@ -196,6 +221,16 @@ pub fn physical_memory_bytes() -> Option<u64> {
         let (pages, size) = (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE));
         if pages > 0 && size > 0 {
             return Some(pages as u64 * size as u64);
+        }
+    }
+    #[cfg(windows)]
+    // SAFETY: the struct is plain data; dwLength tells the call its size.
+    unsafe {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+        let mut m: MEMORYSTATUSEX = std::mem::zeroed();
+        m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut m) != 0 {
+            return Some(m.ullTotalPhys);
         }
     }
     None

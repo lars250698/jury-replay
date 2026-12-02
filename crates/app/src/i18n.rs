@@ -141,6 +141,9 @@ fn status_in(l: Lang, s: &str) -> String {
 fn german(en: &str) -> Option<&'static str> {
     Some(match en {
         // Jury screen
+        "NDI isn't installed on this computer, so the cameras can't be received.\nInstall the NDI Runtime (ndi.video/tools), then start Jury Replay again." => {
+            "NDI ist auf diesem Computer nicht installiert, daher kommen keine Kamerabilder an.\nNDI Runtime installieren (ndi.video/tools), dann Jury Replay neu starten."
+        }
         "No cameras are set up yet.\nClick Settings (top right) to choose them." => {
             "Noch keine Kameras eingerichtet.\nZum Auswählen oben rechts auf Einstellungen klicken."
         }
@@ -323,6 +326,9 @@ fn german(en: &str) -> Option<&'static str> {
         }
         "Inputs come from the command line for this run. Leaving the settings saves them." => {
             "Die Eingänge kommen für diesen Lauf von der Befehlszeile. Beim Schließen der Einstellungen werden sie gespeichert."
+        }
+        "Jury Replay was restarted after an internal error. Footage from before is lost; the log has the details." => {
+            "Jury Replay wurde nach einem internen Fehler neu gestartet. Die Aufnahmen davor sind verloren; Details stehen im Protokoll."
         }
         "Couldn't save the settings: {}" => "Die Einstellungen konnten nicht gespeichert werden: {}",
         "Settings file [keys]: {}" => "Einstellungsdatei [keys]: {}",

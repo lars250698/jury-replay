@@ -18,6 +18,7 @@ const PANEL: Color32 = Color32::from_rgb(30, 30, 34);
 const BUTTON: Color32 = Color32::from_rgb(44, 44, 50);
 const TEXT: Color32 = Color32::from_rgb(235, 235, 240);
 const MUTED: Color32 = Color32::from_rgb(150, 150, 160);
+const WARN: Color32 = Color32::from_rgb(240, 190, 90);
 
 /// Mouse-wheel distance (points) per frame step.
 const WHEEL_STEP: f32 = 24.0;
@@ -29,14 +30,16 @@ pub struct CameraInfo {
     pub has_signal: bool,
 }
 
-/// Settings the screen shows (buffer length, Back step, slow-motion rate).
+/// Settings the screen shows (buffer length, Back step, slow-motion rate),
+/// and a problem the jury should know about (e.g. NDI isn't installed).
 #[derive(Debug, Clone, Copy)]
-pub struct ScreenSettings {
+pub struct ScreenSettings<'a> {
     pub window: Duration,
     pub back_step: Duration,
     pub slow_rate: f64,
     /// Show the Settings button (hidden while settings are open).
     pub settings_button: bool,
+    pub problem: Option<&'a str>,
 }
 
 pub struct JuryScreen {
@@ -57,10 +60,10 @@ impl JuryScreen {
         v: &View,
         cams: &[CameraInfo],
         enlarged: Option<usize>,
-        settings: &ScreenSettings,
+        settings: &ScreenSettings<'_>,
         keymap: &KeyMap,
     ) -> Vec<JuryAction> {
-        let ScreenSettings { window, back_step, slow_rate, settings_button } = *settings;
+        let ScreenSettings { window, back_step, slow_rate, settings_button, problem } = *settings;
         let mut out = Vec::new();
         let frame = egui::Frame::new().fill(BG);
         egui::Panel::top("jury-status").frame(frame.inner_margin(egui::Margin::symmetric(16, 10))).show(ui, |ui| {
@@ -73,16 +76,18 @@ impl JuryScreen {
             timeline(ui, v, window, &mut out);
         });
         egui::CentralPanel::default().frame(frame.inner_margin(8)).show(ui, |ui| {
-            let area = ui.available_rect_before_wrap();
+            let mut area = ui.available_rect_before_wrap();
             if cams.is_empty() {
-                ui.painter().text(
-                    area.center(),
-                    Align2::CENTER_CENTER,
-                    tr("No cameras are set up yet.\nClick Settings (top right) to choose them."),
-                    FontId::proportional(30.0),
-                    MUTED,
-                );
+                let (text, color) = match problem {
+                    Some(p) => (p, WARN),
+                    None => (tr("No cameras are set up yet.\nClick Settings (top right) to choose them."), MUTED),
+                };
+                ui.painter().text(area.center(), Align2::CENTER_CENTER, text, FontId::proportional(30.0), color);
                 return;
+            }
+            if let Some(p) = problem {
+                let r = ui.painter().text(area.center_top() + vec2(0.0, 4.0), Align2::CENTER_TOP, p, FontId::proportional(20.0), WARN);
+                area.min.y = r.max.y + 8.0;
             }
             let rects: Vec<(usize, Rect)> = match enlarged {
                 Some(i) if i < cams.len() => vec![(i, video::fit_16_9(area))],

@@ -30,3 +30,30 @@ sys-locale = "0.3.2"
 # Same version eframe uses; only to switch off the default macOS menu (its
 # Quit item would end the app without asking).
 winit = "0.30"
+
+# Installers: `cargo packager --release -p app` (see packaging/README.md).
+[package.metadata.packager]
+product-name = "Jury Replay"
+identifier = "dev.juryreplay.app"
+description = "Instant replay of up to four NDI cameras for the jury at powerlifting meets"
+category = "Video"
+icons = [
+    "../../packaging/icons/icon-16.png",
+    "../../packaging/icons/icon-32.png",
+    "../../packaging/icons/icon-128.png",
+    "../../packaging/icons/icon-256.png",
+    "../../packaging/icons/icon-512.png",
+]
+before-packaging-command = "cargo build --release -p app"
+out-dir = "../../target/packages"
+formats = ["app", "nsis"]
+binaries = [{ path = "jury-replay", main = true }]
+
+[package.metadata.packager.macos]
+minimum-system-version = "13.0"
+
+[package.metadata.packager.nsis]
+# Installs for the current user, no administrator rights needed.
+installer-mode = "currentUser"
+languages = ["English", "German"]
+installer-icon = "../../packaging/icons/jury-replay.ico"

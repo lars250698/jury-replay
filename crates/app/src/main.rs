@@ -1,3 +1,5 @@
+// No console window on Windows (release builds).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! Jury Replay: records up to four NDI cameras and lets the jury pause,
 //! go back, play in slow motion and step frames on all angles at once.
 //!
@@ -13,6 +15,7 @@
 //!   --windowed                   run in a window instead of full screen
 //!   --setup                      open setup mode at start
 //!   --dev                        show developer figures at the bottom
+//!   --no-watchdog                don't restart the app after a crash
 //! Sources given on the command line replace the configured ones for this
 //! run; leaving setup saves them to the config file.
 //!
@@ -28,6 +31,7 @@ mod log;
 mod pipeline;
 mod setup;
 mod video;
+mod watchdog;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -318,7 +322,18 @@ impl eframe::App for ReplayApp {
             })
             .collect();
         let pc = self.pipeline.engine.config();
-        let settings = jury::ScreenSettings { window: self.running.window(), back_step: pc.back_step, slow_rate: pc.slow_rate, settings_button: !self.setup.open };
+        // Cameras set to NDI sources can't be received without the runtime.
+        let ndi_missing = self.ndi.is_none() && self.running.active_inputs().iter().any(|s| s.source != SYNTHETIC);
+        let problem = ndi_missing.then(|| {
+            i18n::tr("NDI isn't installed on this computer, so the cameras can't be received.\nInstall the NDI Runtime (ndi.video/tools), then start Jury Replay again.")
+        });
+        let settings = jury::ScreenSettings {
+            window: self.running.window(),
+            back_step: pc.back_step,
+            slow_rate: pc.slow_rate,
+            settings_button: !self.setup.open,
+            problem,
+        };
         let keymap = if self.setup.open { &self.setup.keymap } else { &self.keymap };
         let actions = self.screen.show(ui, &v, &cams, self.enlarged, &settings, keymap);
         for a in actions {
@@ -431,6 +446,7 @@ fn configure() -> Result<Options, String> {
             "--windowed" => windowed = true,
             "--dev" => dev = true,
             "--setup" => open_setup = true,
+            "--no-watchdog" => {}
             "-h" | "--help" => {
                 let doc: String = include_str!("main.rs")
                     .lines()
@@ -507,12 +523,17 @@ fn configure() -> Result<Options, String> {
 }
 
 fn main() -> eframe::Result {
+    // Normally this process only watches the app (a child of itself) and
+    // starts it again after a crash.
+    if let watchdog::Role::Exit(code) = watchdog::role() {
+        std::process::exit(code);
+    }
     log::install_panic_hook();
-    let opts = match configure() {
+    let mut opts = match configure() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("error: {e}");
-            std::process::exit(2);
+            std::process::exit(watchdog::EXIT_USAGE);
         }
     };
     let log_dir = opts.config_path.parent().map(|d| d.join("logs")).unwrap_or_else(|| PathBuf::from("logs"));
@@ -525,6 +546,10 @@ fn main() -> eframe::Result {
         Ok(v) => log::info(format!("NDI {v}")),
         Err(e) => log::warn(format!("NDI not available: {e}")),
     }
+    if let Some((n, why)) = watchdog::restarted() {
+        log::error(format!("restarted after the previous run ended unexpectedly ({why}); restart {n} (recording starts anew)"));
+        opts.notice = Some(i18n::tr("Jury Replay was restarted after an internal error. Footage from before is lost; the log has the details.").to_owned());
+    }
     if let Some(n) = &opts.notice {
         log::info(format!("notice: {n}"));
     }
@@ -533,6 +558,8 @@ fn main() -> eframe::Result {
         .with_title("Jury Replay")
         .with_inner_size([1600.0, 1000.0])
         .with_min_inner_size([960.0, 640.0])
+        // Window / taskbar icon (packaging/make-icons.swift draws it).
+        .with_icon(egui::IconData { rgba: include_bytes!("../assets/icon-64.rgba").to_vec(), width: 64, height: 64 })
         .with_fullscreen(fullscreen);
     if fullscreen && opts.config.display.monitor > 0 {
         viewport = viewport.with_monitor(opts.config.display.monitor - 1);

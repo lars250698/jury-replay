@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install jpeg-turbo pkgconf
+      # libjpeg-turbo is built from source on Windows (CMake is preinstalled).
+      - name: Build tools (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm --no-progress -y
+          echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --release -- -D warnings
+      # NDI isn't installed on the runners; the NDI loopback test skips itself.
+      - name: Tests
+        run: cargo test --workspace --release
+
+  package:
+    name: Package (${{ matrix.os }})
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install jpeg-turbo pkgconf
+          packaging/package-macos.sh
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm --no-progress -y
+          $env:PATH = "C:\Program Files\NASM;$env:PATH"
+          cargo packager --release -p app -f nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jury-replay-${{ runner.os }}
+          path: |
+            target/packages/*.dmg
+            target/packages/*.exe
+          if-no-files-found: error

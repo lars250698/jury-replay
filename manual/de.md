@@ -79,6 +79,20 @@ Holt die Wiedergabe die Gegenwart ein, wechselt sie von selbst zu **Live**.
 
 ## Für die Betreuung
 
+### Installieren
+
+1. Die **NDI Runtime** installieren (kostenlos, von ndi.video/tools; sie ist
+   bei den NDI Tools dabei). Ohne sie kommen keine Kamerabilder an, und
+   Jury Replay sagt das auf dem Jury-Bildschirm.
+2. Jury Replay installieren:
+   - **macOS:** die `.dmg` öffnen und *Jury Replay* in *Programme* ziehen.
+     Beim ersten Mal mit Rechtsklick → **Öffnen** → **Öffnen** starten (macOS
+     fragt einmal, weil das Programm nicht aus dem App Store kommt).
+   - **Windows:** `Jury Replay_…_x64-setup.exe` ausführen. Meldet Windows
+     „Der Computer wurde durch Windows geschützt“, auf **Weitere
+     Informationen** → **Trotzdem ausführen** klicken (einmalig). Es wird für
+     den aktuellen Benutzer installiert und erscheint im Startmenü.
+
 ### Starten
 
 Jury Replay auf dem Computer starten, der den Jury-Bildschirm zeigt. Es
@@ -87,6 +101,11 @@ Einstellungen von selbst: Kameras auswählen, dann auf **Fertig** klicken.
 
 Solange Jury Replay läuft, bleibt der Bildschirm an und der Computer geht
 nicht in den Ruhezustand.
+
+Sollte Jury Replay wegen eines internen Fehlers einmal beendet werden,
+startet es sich innerhalb weniger Sekunden selbst neu. Die Aufnahmen davor
+sind dann verloren; die Einstellungen zeigen einen Hinweis, Details stehen
+im Protokoll.
 
 ### Einstellungen öffnen
 
@@ -181,6 +200,7 @@ Protokolldateien.
 | Eine Quelle ist *(nicht im Netzwerk)* | Wie oben. Der Name muss zu dem passen, was vMix sendet. |
 | Eine Kamera läuft den anderen etwas voraus | Eingänge → **Versatz** bei dieser Kamera erhöhen, bis sie zu den anderen passt. |
 | Der Puffer enthält weniger als seine Länge | Diagnose zeigt „enthält X von Y s“. Direkt nach dem Start füllt er sich noch. Sonst vergrößert er sich von selbst. |
+| Der Jury-Bildschirm meldet **NDI ist nicht installiert** | NDI Runtime installieren (siehe *Installieren*), dann Jury Replay neu starten. |
 | Etwas anderes | Diagnose → **Protokollordner zeigen** und die neueste Protokolldatei schicken. Darin steht jeder Signalverlust, jede Formatänderung und jeder Fehler mit Uhrzeit. Das Protokoll ist auf Englisch. |
 
 ### Wo was liegt
