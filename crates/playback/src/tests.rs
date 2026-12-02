@@ -1,0 +1,234 @@
+use std::time::Instant;
+
+use codec::{Encoder, Subsampling, UyvyFrame};
+
+use super::*;
+
+const MS: i64 = 1000;
+const T0: i64 = 1_000_000_000; // arbitrary start on the shared clock
+
+fn jpeg() -> Vec<u8> {
+    let (w, h) = (64, 32);
+    let uyvy: Vec<u8> = (0..w * h * 2).map(|i| (i * 7 % 200 + 16) as u8).collect();
+    let mut out = Vec::new();
+    Encoder::new(80, Subsampling::S420)
+        .unwrap()
+        .encode_uyvy(&UyvyFrame { width: w, height: h, stride: w * 2, data: &uyvy }, &mut out)
+        .unwrap();
+    out
+}
+
+fn live_frame(pts_us: i64) -> Arc<LiveFrame> {
+    let (w, h) = (64, 32);
+    Arc::new(LiveFrame { pts_us, width: w, height: h, uyvy: vec![128; w * h * 2], fps: 30.0, sender_ts: None })
+}
+
+/// A ring with frames every `period` from `start` to `end` (exclusive).
+fn ring(start: i64, period: i64, end: i64) -> Arc<Ring> {
+    let r = Arc::new(Ring::with_capacity(Duration::from_secs(600), 64 << 20));
+    let j = jpeg();
+    let mut t = start;
+    while t < end {
+        r.push(t, 64, 32, None, &j).unwrap();
+        t += period;
+    }
+    r
+}
+
+fn input(ring: Arc<Ring>) -> EngineInput {
+    EngineInput { ring, live: Arc::new(Mutex::new(None)) }
+}
+
+fn engine(inputs: Vec<EngineInput>) -> Engine {
+    Engine::new(inputs, EngineConfig::default(), Arc::new(|| {}))
+}
+
+/// Tick at `now` until `cond` holds (workers run on their own threads).
+fn wait(e: &mut Engine, now: i64, what: &str, cond: impl Fn(&View) -> bool) -> View {
+    let t = Instant::now();
+    loop {
+        let v = e.tick_at(now);
+        if cond(&v) {
+            return v;
+        }
+        assert!(t.elapsed() < Duration::from_secs(3), "timed out waiting for: {what}\n{v:#?}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn rings_of(e: &Engine) -> Vec<Arc<Ring>> {
+    e.tiles.iter().map(|t| t.input.ring.clone()).collect()
+}
+
+/// Every tile shows exactly the newest frame of its ring at or before `pos`.
+fn in_sync(rings: &[Arc<Ring>], v: &View, pos: i64) -> bool {
+    rings.iter().zip(&v.tiles).all(|(r, p)| {
+        let want = r.meta_at(pos).map(|m| m.seq);
+        p.as_ref().map(|p| p.seq) == Some(want).filter(|w| w.is_some()) || (want.is_none() && p.is_none())
+    })
+}
+
+#[test]
+fn every_angle_shows_the_same_moment_at_mixed_frame_rates() {
+    // 25, 50 and 60 fps (60 fps ≈ 16.667 ms), each starting at a different phase.
+    let rings = [ring(T0 + 3 * MS, 40 * MS, T0 + 4000 * MS), ring(T0 + 11 * MS, 20 * MS, T0 + 4000 * MS), ring(T0, 16_667, T0 + 4000 * MS)];
+    let mut e = engine(rings.iter().cloned().map(input).collect());
+    let mut rng = 0x9E37_79B9_7F4A_7C15u64;
+    for _ in 0..60 {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        let pos = T0 + 50 * MS + (rng % 3_900_000) as i64;
+        e.act_at(Action::Seek(pos), T0);
+        let rs = rings_of(&e);
+        let v = wait(&mut e, T0, "all tiles at the playhead", |v| in_sync(&rs, v, pos));
+        for (r, p) in rings.iter().zip(&v.tiles) {
+            let p = p.as_ref().unwrap();
+            assert!(p.pts_us <= pos, "never shows a frame from after the playhead");
+            let next = r.step_from(p.pts_us, 1).unwrap();
+            assert!(next.pts_us > pos || next.seq == p.seq.unwrap(), "shows the newest frame at or before it");
+        }
+        // The pictures differ by less than the slowest input's frame interval.
+        let pts: Vec<i64> = v.tiles.iter().map(|p| p.as_ref().unwrap().pts_us).collect();
+        assert!(pts.iter().max().unwrap() - pts.iter().min().unwrap() < 40 * MS);
+    }
+}
+
+#[test]
+fn pausing_keeps_the_live_frame_on_screen_then_swaps_in_the_recorded_one() {
+    // The ring is one frame behind the live slot, as when the encoder hasn't
+    // finished the newest frame yet.
+    let r = ring(T0, 33 * MS, T0 + 1000 * MS); // last frame at T0 + 990 ms
+    let inp = input(r.clone());
+    let newest_live = T0 + 1023 * MS;
+    *inp.live.lock() = Some(live_frame(newest_live));
+    let mut e = engine(vec![inp]);
+    let v = wait(&mut e, T0 + 1030 * MS, "live picture", |v| v.tiles[0].is_some());
+    let live = v.tiles[0].clone().unwrap();
+    assert_eq!((live.seq, live.pts_us), (None, newest_live));
+
+    e.act_at(Action::PlayPause, T0 + 1030 * MS);
+    for _ in 0..20 {
+        let v = e.tick_at(T0 + 1040 * MS);
+        assert_eq!(v.mode, Mode::Paused);
+        assert_eq!(v.position, Some(newest_live), "paused on the moment that was on screen");
+        assert_eq!(v.tiles[0].as_ref().unwrap().id, live.id, "same picture, no jump back");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // The encoder catches up: the recorded version of the same frame replaces it.
+    r.push(newest_live, 64, 32, None, &jpeg()).unwrap();
+    let v = wait(&mut e, T0 + 1050 * MS, "decoded frame", |v| v.tiles[0].as_ref().unwrap().seq.is_some());
+    assert_eq!(v.tiles[0].as_ref().unwrap().pts_us, newest_live);
+}
+
+#[test]
+fn going_live_shows_the_newest_raw_frame_at_once() {
+    let r = ring(T0, 20 * MS, T0 + 2000 * MS);
+    let inp = input(r);
+    *inp.live.lock() = Some(live_frame(T0 + 2000 * MS));
+    let live = inp.live.clone();
+    let mut e = engine(vec![inp]);
+    e.act_at(Action::Seek(T0 + 500 * MS), T0);
+    wait(&mut e, T0, "replay frame", |v| v.tiles[0].as_ref().is_some_and(|p| p.seq.is_some()));
+
+    *live.lock() = Some(live_frame(T0 + 2020 * MS));
+    let t = Instant::now();
+    e.act_at(Action::Live, T0);
+    let v = wait(&mut e, T0, "live frame", |v| {
+        let p = v.tiles[0].as_ref().unwrap();
+        assert!(p.seq.is_some() || p.pts_us == T0 + 2020 * MS, "never an old live picture");
+        p.seq.is_none()
+    });
+    assert_eq!(v.mode, Mode::Live);
+    assert_eq!(v.tiles[0].as_ref().unwrap().pts_us, T0 + 2020 * MS);
+    assert!(t.elapsed() < Duration::from_millis(100), "took {:?}", t.elapsed());
+    // And it keeps following the live slot.
+    *live.lock() = Some(live_frame(T0 + 2040 * MS));
+    wait(&mut e, T0, "next live frame", |v| v.tiles[0].as_ref().unwrap().pts_us == T0 + 2040 * MS);
+}
+
+#[test]
+fn playback_follows_the_clock_and_returns_to_live_at_the_edge() {
+    let r = ring(T0, 20 * MS, T0 + 3000 * MS); // newest at T0 + 2980 ms
+    let mut e = engine(vec![input(r.clone())]);
+    e.act_at(Action::Seek(T0 + 2000 * MS), T0);
+    e.act_at(Action::PlayPause, T0);
+    for step in 1..=20 {
+        let now = T0 + step * 40 * MS;
+        let pos = T0 + 2000 * MS + step * 40 * MS;
+        let rs = rings_of(&e);
+        let v = wait(&mut e, now, "frame during playback", |v| in_sync(&rs, v, pos));
+        assert_eq!((v.mode, v.position), (Mode::Playing, Some(pos)));
+    }
+    // Slow motion: half the speed from here.
+    e.act_at(Action::ToggleSlow, T0 + 800 * MS);
+    let v = e.tick_at(T0 + 1000 * MS);
+    assert_eq!(v.position, Some(T0 + 2900 * MS));
+    e.act_at(Action::ToggleSlow, T0 + 1000 * MS);
+    let v = e.tick_at(T0 + 1070 * MS);
+    assert_eq!(v.mode, Mode::Playing);
+    let v = e.tick_at(T0 + 1080 * MS);
+    assert_eq!(v.mode, Mode::Live, "reached the newest frame");
+}
+
+#[test]
+fn back_and_frame_steps() {
+    // 25 fps and 50 fps inputs.
+    let slow = ring(T0, 40 * MS, T0 + 20_000 * MS);
+    let fast = ring(T0 + 5 * MS, 20 * MS, T0 + 20_000 * MS);
+    let a = input(slow.clone());
+    *a.live.lock() = Some(live_frame(T0 + 19_960 * MS));
+    let mut e = engine(vec![a, input(fast)]);
+    wait(&mut e, T0 + 20_000 * MS, "live", |v| v.tiles[0].is_some());
+
+    e.act_at(Action::Back, T0 + 20_000 * MS);
+    let v = e.tick_at(T0 + 20_000 * MS);
+    assert_eq!((v.mode, v.position), (Mode::Paused, Some(T0 + 14_960 * MS)), "5 s before the live picture");
+
+    // Without focus, a step is one frame of the fastest input (50 fps).
+    e.act_at(Action::Step(1), T0);
+    assert_eq!(e.tick_at(T0).position, Some(T0 + 14_965 * MS));
+    e.act_at(Action::Step(1), T0);
+    assert_eq!(e.tick_at(T0).position, Some(T0 + 14_985 * MS));
+    e.act_at(Action::Step(-2), T0);
+    assert_eq!(e.tick_at(T0).position, Some(T0 + 14_945 * MS));
+    // Focused on the 25 fps camera, a step is one of its frames.
+    e.set_focus(Some(0));
+    e.act_at(Action::Step(1), T0);
+    assert_eq!(e.tick_at(T0).position, Some(T0 + 14_960 * MS));
+    e.act_at(Action::Step(1), T0);
+    assert_eq!(e.tick_at(T0).position, Some(T0 + 15_000 * MS));
+    let v = wait(&mut e, T0, "full-size frame on the focused camera", |v| {
+        v.tiles[0].as_ref().is_some_and(|p| p.scale == Scale::Full && p.seq.is_some())
+    });
+    assert_eq!(v.tiles[1].as_ref().unwrap().scale, Scale::Half);
+}
+
+#[test]
+fn scrubbing_ends_on_the_last_requested_frame() {
+    let r = ring(T0, 20 * MS, T0 + 30_000 * MS);
+    let mut e = engine(vec![input(r)]);
+    let mut pos = T0;
+    for k in 0..500 {
+        pos = T0 + k * 57 * MS;
+        e.act_at(Action::Seek(pos), T0);
+        e.tick_at(T0);
+    }
+    let t = Instant::now();
+    let rs = rings_of(&e);
+    wait(&mut e, T0, "last scrub position", |v| in_sync(&rs, v, pos));
+    assert!(t.elapsed() < Duration::from_millis(200), "took {:?}", t.elapsed());
+}
+
+#[test]
+fn inputs_without_footage_show_nothing_but_others_work() {
+    let early = ring(T0, 20 * MS, T0 + 10_000 * MS);
+    let late = ring(T0 + 6000 * MS, 20 * MS, T0 + 10_000 * MS);
+    let mut e = engine(vec![input(early), input(late)]);
+    e.act_at(Action::Seek(T0 + 1000 * MS), T0);
+    let v = wait(&mut e, T0, "early input", |v| v.tiles[0].is_some());
+    assert!(v.tiles[1].is_none());
+    e.act_at(Action::Seek(T0 + 7000 * MS), T0);
+    let rs = rings_of(&e);
+    wait(&mut e, T0, "both", |v| in_sync(&rs, v, T0 + 7000 * MS) && v.tiles[1].is_some());
+}

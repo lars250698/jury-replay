@@ -1,0 +1,260 @@
+//! The shared playhead: one position in time for all inputs, and the
+//! Live / Paused / Playing state machine. Pure logic: time comes in as an
+//! argument, so it is fully testable without threads or clocks.
+
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Tiles show the latest raw frames.
+    Live,
+    /// Frozen at a position.
+    Paused,
+    /// Moving forward at 1× or the slow-motion rate.
+    Playing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayheadConfig {
+    /// How far "Back" jumps.
+    pub back_step: Duration,
+    /// Speed while slow motion is on (0.5 = half speed).
+    pub slow_rate: f64,
+    /// Return to Live when playback reaches the live edge.
+    pub auto_live: bool,
+}
+
+impl Default for PlayheadConfig {
+    fn default() -> Self {
+        PlayheadConfig { back_step: Duration::from_secs(5), slow_rate: 0.5, auto_live: true }
+    }
+}
+
+/// What footage exists right now, on the shared clock (µs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Bounds {
+    /// Oldest stored frame of any input.
+    pub oldest: Option<i64>,
+    /// Newest stored frame of any input (the live edge of the recording).
+    pub newest: Option<i64>,
+}
+
+impl Bounds {
+    fn clamp(&self, pts: i64) -> i64 {
+        let mut p = pts;
+        if let Some(n) = self.newest {
+            p = p.min(n);
+        }
+        if let Some(o) = self.oldest {
+            p = p.max(o);
+        }
+        p
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Playhead {
+    pub cfg: PlayheadConfig,
+    mode: Mode,
+    slow: bool,
+    /// Position when paused; the position at `anchor_now` when playing.
+    anchor_pts: i64,
+    anchor_now: i64,
+}
+
+impl Playhead {
+    pub fn new(cfg: PlayheadConfig) -> Self {
+        Playhead { cfg, mode: Mode::Live, slow: false, anchor_pts: 0, anchor_now: 0 }
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub fn slow(&self) -> bool {
+        self.slow
+    }
+
+    pub fn speed(&self) -> f64 {
+        if self.slow { self.cfg.slow_rate } else { 1.0 }
+    }
+
+    /// Position at `now`, or `None` when live (live has no fixed position).
+    pub fn position(&self, now: i64) -> Option<i64> {
+        match self.mode {
+            Mode::Live => None,
+            Mode::Paused => Some(self.anchor_pts),
+            Mode::Playing => Some(self.anchor_pts + ((now - self.anchor_now) as f64 * self.speed()) as i64),
+        }
+    }
+
+    /// Position, using `live_pts` (the moment on screen while live) when live.
+    fn here(&self, now: i64, live_pts: i64) -> i64 {
+        self.position(now).unwrap_or(live_pts)
+    }
+
+    fn set(&mut self, mode: Mode, pts: i64, now: i64) {
+        self.mode = mode;
+        self.anchor_pts = pts;
+        self.anchor_now = now;
+    }
+
+    pub fn go_live(&mut self) {
+        self.mode = Mode::Live;
+    }
+
+    /// Live → paused on the frame on screen; paused → playing; playing → paused.
+    pub fn play_pause(&mut self, now: i64, live_pts: i64, b: Bounds) {
+        let p = b.clamp(self.here(now, live_pts));
+        match self.mode {
+            Mode::Live | Mode::Playing => self.set(Mode::Paused, p, now),
+            Mode::Paused => self.set(Mode::Playing, p, now),
+        }
+    }
+
+    /// Pause and jump `back_step` back (from wherever we are).
+    pub fn back(&mut self, now: i64, live_pts: i64, b: Bounds) {
+        let p = self.here(now, live_pts) - self.cfg.back_step.as_micros() as i64;
+        self.set(Mode::Paused, b.clamp(p), now);
+    }
+
+    /// Slow motion on/off. Stays set across modes; while playing it takes
+    /// effect immediately without a jump.
+    pub fn toggle_slow(&mut self, now: i64) {
+        if let Some(p) = self.position(now) {
+            self.anchor_pts = p;
+            self.anchor_now = now;
+        }
+        self.slow = !self.slow;
+    }
+
+    /// Pause at an exact position (timeline scrub, frame step).
+    pub fn seek(&mut self, now: i64, pts: i64, b: Bounds) {
+        self.set(Mode::Paused, b.clamp(pts), now);
+    }
+
+    /// Call once per displayed frame. Keeps the position inside the stored
+    /// footage, and returns to Live when playback reaches the live edge.
+    pub fn update(&mut self, now: i64, b: Bounds) {
+        let Some(p) = self.position(now) else { return };
+        if self.mode == Mode::Playing
+            && self.cfg.auto_live
+            && b.newest.is_some_and(|n| p >= n)
+        {
+            self.go_live();
+            return;
+        }
+        let c = b.clamp(p);
+        if c != p {
+            // Footage aged out under us (or playback ran past the end with
+            // auto-live off): hold on to the nearest frame that still exists.
+            self.anchor_pts = c;
+            self.anchor_now = now;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: i64 = 1_000_000;
+
+    fn bounds(o: i64, n: i64) -> Bounds {
+        Bounds { oldest: Some(o), newest: Some(n) }
+    }
+
+    #[test]
+    fn pause_freezes_the_live_moment_and_play_moves_on() {
+        let mut ph = Playhead::new(PlayheadConfig::default());
+        let b = bounds(0, 100 * S);
+        assert_eq!(ph.position(50 * S), None);
+        ph.play_pause(90 * S, 89 * S, b);
+        assert_eq!(ph.mode(), Mode::Paused);
+        assert_eq!(ph.position(95 * S), Some(89 * S), "paused on the frame that was on screen");
+        ph.play_pause(95 * S, 0, b);
+        assert_eq!(ph.mode(), Mode::Playing);
+        assert_eq!(ph.position(97 * S), Some(91 * S), "1× from where it paused");
+        ph.play_pause(97 * S, 0, b);
+        assert_eq!(ph.position(120 * S), Some(91 * S));
+    }
+
+    #[test]
+    fn back_steps_and_clamps_to_oldest() {
+        let mut ph = Playhead::new(PlayheadConfig::default());
+        let b = bounds(80 * S, 100 * S);
+        ph.back(100 * S, 100 * S, b);
+        assert_eq!((ph.mode(), ph.position(101 * S)), (Mode::Paused, Some(95 * S)));
+        ph.back(101 * S, 0, b);
+        assert_eq!(ph.position(101 * S), Some(90 * S));
+        for _ in 0..5 {
+            ph.back(102 * S, 0, b);
+        }
+        assert_eq!(ph.position(102 * S), Some(80 * S), "never before the oldest frame");
+        // Back while playing pauses.
+        ph.play_pause(102 * S, 0, b);
+        ph.back(104 * S, 0, b);
+        assert_eq!((ph.mode(), ph.position(110 * S)), (Mode::Paused, Some(80 * S)));
+    }
+
+    #[test]
+    fn slow_motion_halves_speed_without_a_jump() {
+        let mut ph = Playhead::new(PlayheadConfig::default());
+        let b = bounds(0, 1000 * S);
+        ph.seek(0, 10 * S, b);
+        ph.play_pause(0, 0, b);
+        assert_eq!(ph.position(2 * S), Some(12 * S));
+        ph.toggle_slow(2 * S);
+        assert_eq!(ph.position(2 * S), Some(12 * S), "no jump when switching");
+        assert_eq!(ph.position(6 * S), Some(14 * S), "half speed");
+        ph.toggle_slow(6 * S);
+        assert_eq!(ph.position(7 * S), Some(15 * S));
+        // Slow set while live applies to the next playback.
+        ph.go_live();
+        ph.toggle_slow(7 * S);
+        assert!(ph.slow());
+        ph.seek(7 * S, 20 * S, b);
+        ph.play_pause(7 * S, 0, b);
+        assert_eq!(ph.position(9 * S), Some(21 * S));
+    }
+
+    #[test]
+    fn reaching_the_live_edge_goes_live() {
+        let mut ph = Playhead::new(PlayheadConfig::default());
+        let b = bounds(0, 100 * S);
+        ph.seek(0, 99 * S, b);
+        ph.play_pause(0, 0, b);
+        ph.update(S / 2, b);
+        assert_eq!(ph.mode(), Mode::Playing);
+        ph.update(S, b);
+        assert_eq!(ph.mode(), Mode::Live);
+
+        let mut ph = Playhead::new(PlayheadConfig { auto_live: false, ..Default::default() });
+        ph.seek(0, 99 * S, b);
+        ph.play_pause(0, 0, b);
+        ph.update(3 * S, b);
+        assert_eq!((ph.mode(), ph.position(3 * S)), (Mode::Playing, Some(100 * S)), "holds at the edge");
+    }
+
+    #[test]
+    fn position_follows_footage_aging_out() {
+        let mut ph = Playhead::new(PlayheadConfig::default());
+        ph.seek(0, 10 * S, bounds(0, 60 * S));
+        ph.update(S, bounds(15 * S, 75 * S));
+        assert_eq!(ph.position(S), Some(15 * S));
+        assert_eq!(ph.mode(), Mode::Paused);
+    }
+
+    #[test]
+    fn seek_clamps_to_footage() {
+        let mut ph = Playhead::new(PlayheadConfig::default());
+        let b = bounds(10 * S, 20 * S);
+        ph.seek(0, 5 * S, b);
+        assert_eq!(ph.position(0), Some(10 * S));
+        ph.seek(0, 25 * S, b);
+        assert_eq!(ph.position(0), Some(20 * S));
+        // No footage at all: position is kept as given.
+        ph.seek(0, 7, Bounds::default());
+        assert_eq!(ph.position(0), Some(7));
+    }
+}

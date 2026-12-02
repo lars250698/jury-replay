@@ -1,0 +1,14 @@
+[package]
+name = "playback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Playback engine: shared playhead, decode workers with cache, live path"
+
+[dependencies]
+buffer = { path = "../buffer" }
+codec = { path = "../codec" }
+recorder = { path = "../recorder" }
+ndi = { path = "../ndi" }
+parking_lot = "0.12"

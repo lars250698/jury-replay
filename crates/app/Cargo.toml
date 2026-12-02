@@ -11,7 +11,9 @@ path = "src/main.rs"
 
 [dependencies]
 codec = { path = "../codec" }
-testsrc = { path = "../testsrc" }
+buffer = { path = "../buffer" }
+recorder = { path = "../recorder" }
+playback = { path = "../playback" }
 ndi = { path = "../ndi" }
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
 egui-wgpu = "0.38"

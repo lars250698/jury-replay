@@ -232,7 +232,7 @@ impl VideoRenderer {
 /// Paint callback for one tile. `frame` is set only when a new frame must be uploaded.
 pub struct TileCallback {
     pub tile: usize,
-    pub frame: Option<Arc<YuvImage>>,
+    pub frame: Option<Arc<playback::Picture>>,
     pub dim: f32,
 }
 
@@ -246,7 +246,7 @@ impl egui_wgpu::CallbackTrait for TileCallback {
         res: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         if let (Some(img), Some(r)) = (&self.frame, res.get_mut::<VideoRenderer>()) {
-            r.upload(device, queue, self.tile, img, self.dim);
+            r.upload(device, queue, self.tile, &img.image, self.dim);
         }
         Vec::new()
     }

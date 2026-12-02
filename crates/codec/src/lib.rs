@@ -171,6 +171,40 @@ impl YuvImage {
         Ok(())
     }
 
+    /// Half-size planes from a UYVY frame (2×2 box filter), for showing a
+    /// live frame in a multiview tile without converting the full frame.
+    /// The result is 4:2:2-shaped: chroma is half the (halved) width.
+    pub fn from_uyvy_half(&mut self, src: &UyvyFrame<'_>) -> Result<()> {
+        src.validate()?;
+        let (w, h) = (src.width, src.height);
+        let (hw, hh) = (w / 2, h.div_ceil(2));
+        let cw = hw.div_ceil(2);
+        self.resize(hw, hh, cw, hh);
+        let pairs = w / 2; // UYVY macropixels per row
+        for orow in 0..hh {
+            let r0 = 2 * orow;
+            let r1 = (r0 + 1).min(h - 1);
+            let s0 = &src.data[r0 * src.stride..r0 * src.stride + w * 2];
+            let s1 = &src.data[r1 * src.stride..r1 * src.stride + w * 2];
+            let (a, b) = (s0.as_chunks::<4>().0, s1.as_chunks::<4>().0);
+            let y = &mut self.y[orow * hw..(orow + 1) * hw];
+            for (i, out) in y.iter_mut().enumerate() {
+                // Output pixel i covers source pixels 2i, 2i+1 = macropixel i.
+                let (p, q) = (&a[i], &b[i]);
+                *out = ((p[1] as u16 + p[3] as u16 + q[1] as u16 + q[3] as u16 + 2) >> 2) as u8;
+            }
+            let u = &mut self.u[orow * cw..(orow + 1) * cw];
+            let v = &mut self.v[orow * cw..(orow + 1) * cw];
+            for c in 0..cw {
+                let (m0, m1) = (2 * c, (2 * c + 1).min(pairs - 1));
+                let sum = |k: usize| a[m0][k] as u16 + a[m1][k] as u16 + b[m0][k] as u16 + b[m1][k] as u16;
+                u[c] = ((sum(0) + 2) >> 2) as u8;
+                v[c] = ((sum(2) + 2) >> 2) as u8;
+            }
+        }
+        Ok(())
+    }
+
     /// Pack back into UYVY (4:2:2 only). Used by test sources and tests.
     pub fn to_uyvy(&self, out: &mut Vec<u8>) {
         assert_eq!(self.chroma_height, self.height, "to_uyvy needs 4:2:2 planes");
@@ -378,6 +412,35 @@ impl Decoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_size_from_uyvy_averages_2x2() {
+        for (w, h) in [(16usize, 8usize), (18, 7), (1920, 1080)] {
+            let src = test_uyvy(w, h);
+            let f = UyvyFrame { width: w, height: h, stride: w * 2, data: &src };
+            let mut full = YuvImage::default();
+            full.from_uyvy(&f, Subsampling::S422).unwrap();
+            let mut half = YuvImage::default();
+            half.from_uyvy_half(&f).unwrap();
+            assert_eq!((half.width, half.height), (w / 2, h.div_ceil(2)));
+            assert_eq!((half.chroma_width, half.chroma_height), ((w / 2).div_ceil(2), h.div_ceil(2)));
+            for oy in 0..half.height {
+                let (r0, r1) = (2 * oy, (2 * oy + 1).min(h - 1));
+                for ox in 0..half.width {
+                    let s = full.y[r0 * w + 2 * ox] as i32 + full.y[r0 * w + 2 * ox + 1] as i32
+                        + full.y[r1 * w + 2 * ox] as i32 + full.y[r1 * w + 2 * ox + 1] as i32;
+                    assert!((half.y[oy * half.width + ox] as i32 - s / 4).abs() <= 1);
+                }
+                for oc in 0..half.chroma_width {
+                    let (c0, c1) = (2 * oc, (2 * oc + 1).min(w / 2 - 1));
+                    let cw = w / 2;
+                    let s = full.u[r0 * cw + c0] as i32 + full.u[r0 * cw + c1] as i32
+                        + full.u[r1 * cw + c0] as i32 + full.u[r1 * cw + c1] as i32;
+                    assert!((half.u[oy * half.chroma_width + oc] as i32 - s / 4).abs() <= 1);
+                }
+            }
+        }
+    }
 
     fn test_uyvy(w: usize, h: usize) -> Vec<u8> {
         let mut v = vec![0u8; w * 2 * h];
