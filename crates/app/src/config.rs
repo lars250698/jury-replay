@@ -65,6 +65,8 @@ pub struct DisplayConfig {
     /// Monitor for full screen, counted from 1 in the system's order; 0 = the
     /// one the window opens on. Takes effect at the next start.
     pub monitor: usize,
+    /// UI language: "auto" (follow the system), "en" or "de".
+    pub language: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -108,7 +110,7 @@ impl Default for ControlsConfig {
 
 impl Default for DisplayConfig {
     fn default() -> Self {
-        DisplayConfig { fullscreen: true, monitor: 0 }
+        DisplayConfig { fullscreen: true, monitor: 0, language: crate::i18n::AUTO.to_owned() }
     }
 }
 
@@ -135,6 +137,8 @@ impl Config {
         c.slow_rate = finite_or(c.slow_rate, 0.5).clamp(0.1, 1.0);
         c.idle_live_seconds = finite_or(c.idle_live_seconds, 0.0).clamp(0.0, 3600.0);
         self.setup.pin = self.setup.pin.trim().to_owned();
+        let l = self.display.language.trim().to_ascii_lowercase();
+        self.display.language = if crate::i18n::SETTINGS.contains(&l.as_str()) { l } else { crate::i18n::AUTO.to_owned() };
     }
 
     /// Slots that feed the jury screen, in order: enabled and with a source.
@@ -159,9 +163,10 @@ impl Config {
     }
 
     /// The parts that need recording restarted (and the buffer cleared) when
-    /// they change. Labels, controls, keys and display apply at once.
-    pub fn recording_key(&self) -> (Vec<(String, i64)>, u64, u8) {
-        let inputs = self.active_inputs().iter().map(|s| (s.source.clone(), s.offset_ms)).collect();
+    /// they change. Labels, sync offsets, controls, keys and display apply
+    /// at once.
+    pub fn recording_key(&self) -> (Vec<String>, u64, u8) {
+        let inputs = self.active_inputs().iter().map(|s| s.source.clone()).collect();
         (inputs, (self.buffer.seconds * 1000.0) as u64, self.buffer.jpeg_quality)
     }
 }
@@ -286,8 +291,9 @@ mod tests {
         let k = c.recording_key();
         c.inputs[1].label = "New name".into();
         c.controls.back_seconds = 10.0;
-        assert_eq!(c.recording_key(), k, "labels and controls don't restart recording");
         c.inputs[1].offset_ms = 100;
+        assert_eq!(c.recording_key(), k, "labels, offsets and controls don't restart recording");
+        c.inputs[1].source = "B2".into();
         assert_ne!(c.recording_key(), k);
     }
 

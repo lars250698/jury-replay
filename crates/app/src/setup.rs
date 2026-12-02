@@ -3,7 +3,7 @@
 //!
 //! Labels, controls, keys and display settings apply as you change them.
 //! Input and buffer changes restart recording (and clear the buffer), so
-//! they wait for "Apply now" or the confirmation when leaving setup.
+//! they wait for tr("Apply now") or the confirmation when leaving setup.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 
 use crate::config::{BACK_RANGE, Config, QUALITY_RANGE, SECONDS_RANGE, SLOW_RATES, SYNTHETIC};
 use crate::diag::Health;
+use crate::i18n::{self, num, num_short, tr, trf};
 use crate::keys::{Command, KeyMap, key_text};
 use crate::pipeline::{self, Pipeline};
 
@@ -27,7 +28,7 @@ const WARN: Color32 = Color32::from_rgb(240, 168, 30);
 const ERROR: Color32 = Color32::from_rgb(235, 90, 90);
 const OK: Color32 = Color32::from_rgb(110, 200, 120);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Tab {
     Inputs,
     Buffer,
@@ -175,9 +176,9 @@ impl Setup {
             .frame(egui::Frame::new().fill(Color32::from_rgb(26, 26, 30)).inner_margin(16))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading(RichText::new("Settings").size(26.0));
+                    ui.heading(RichText::new(tr("Settings")).size(26.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_sized([110.0, 34.0], egui::Button::new(RichText::new("Done").size(18.0))).clicked() {
+                        if ui.add_sized([110.0, 34.0], egui::Button::new(RichText::new(tr("Done")).size(18.0))).clicked() {
                             if pending {
                                 self.confirm_close = true;
                             } else {
@@ -186,63 +187,76 @@ impl Setup {
                         }
                     });
                 });
-                ui.label(RichText::new("Changes are saved when you leave setup. The jury screen stays usable on the left.").weak());
+                ui.label(RichText::new(tr("Changes are saved when you leave the settings. The jury screen stays usable on the left.")).weak());
                 if let Some(n) = cx.notice {
                     ui.colored_label(WARN, n);
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     for (t, name) in [
-                        (Tab::Inputs, "Inputs"),
-                        (Tab::Buffer, "Buffer"),
-                        (Tab::Controls, "Controls"),
-                        (Tab::Display, "Display"),
-                        (Tab::Diagnostics, "Diagnostics"),
+                        (Tab::Inputs, tr("Inputs")),
+                        (Tab::Buffer, tr("Buffer")),
+                        (Tab::Controls, tr("Controls")),
+                        (Tab::Display, tr("Display")),
+                        (Tab::Diagnostics, tr("Diagnostics")),
                     ] {
                         ui.selectable_value(&mut self.tab, t, RichText::new(name).size(17.0));
                     }
                 });
                 ui.separator();
+                // Pending input/buffer changes: a bar at the bottom, so it
+                // never pushes the fields being edited around.
                 if pending {
-                    egui::Frame::new().fill(Color32::from_rgb(60, 48, 20)).corner_radius(6).inner_margin(10).show(ui, |ui| {
-                        ui.label(RichText::new("Input or buffer changes are waiting.").color(WARN).strong());
-                        ui.label("Applying them restarts recording and clears the buffer.");
-                        ui.horizontal(|ui| {
-                            if ui.button("Apply now").clicked() {
-                                req = Request::ApplyRecording;
-                            }
-                            if ui.button("Undo these changes").clicked() {
-                                self.draft = live_part(&self.draft, cx.running);
-                            }
+                    egui::Panel::bottom("setup-pending")
+                        .show_separator_line(false)
+                        .frame(egui::Frame::new().inner_margin(egui::Margin { top: 8, ..Default::default() }))
+                        .show(ui, |ui| {
+                            egui::Frame::new().fill(Color32::from_rgb(60, 48, 20)).corner_radius(6).inner_margin(10).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(RichText::new(tr("Input or buffer changes are waiting.")).color(WARN).strong());
+                                ui.label(tr("Applying them restarts recording and clears the buffer."));
+                                ui.horizontal(|ui| {
+                                    if ui.button(tr("Apply now")).clicked() {
+                                        req = Request::ApplyRecording;
+                                    }
+                                    if ui.button(tr("Undo these changes")).clicked() {
+                                        self.draft = live_part(&self.draft, cx.running);
+                                    }
+                                });
+                            });
                         });
-                    });
-                    ui.add_space(6.0);
                 }
-                // Both directions: a widget that is too wide scrolls sideways
-                // instead of pushing the panel out of shape.
-                egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| match self.tab {
-                    Tab::Inputs => self.inputs_tab(ui, cx),
-                    Tab::Buffer => self.buffer_tab(ui, cx),
-                    Tab::Controls => self.controls_tab(ui),
-                    Tab::Display => self.display_tab(ui),
-                    Tab::Diagnostics => diagnostics_tab(ui, cx),
+                // A fixed id for the tab contents: widgets drawn before them
+                // (like the bar above) must not change their ids, or a field
+                // being typed in loses its focus.
+                let tab = self.tab;
+                ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique(("setup-tab", tab))), |ui| {
+                    // Both directions: a widget that is too wide scrolls sideways
+                    // instead of pushing the panel out of shape.
+                    egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| match tab {
+                        Tab::Inputs => self.inputs_tab(ui, cx),
+                        Tab::Buffer => self.buffer_tab(ui, cx),
+                        Tab::Controls => self.controls_tab(ui),
+                        Tab::Display => self.display_tab(ui),
+                        Tab::Diagnostics => diagnostics_tab(ui, cx),
+                    });
                 });
             });
         if self.confirm_close {
             let r = egui::Modal::new(egui::Id::unique("confirm-close")).show(ui.ctx(), |ui| {
                 ui.set_width(440.0);
-                ui.heading("Apply input and buffer changes?");
-                ui.label("Applying restarts recording and clears the buffer.");
+                ui.heading(tr("Apply input and buffer changes?"));
+                ui.label(tr("Applying restarts recording and clears the buffer."));
                 ui.add_space(8.0);
                 let mut r = None;
                 ui.horizontal(|ui| {
-                    if ui.button("Apply and close").clicked() {
+                    if ui.button(tr("Apply and close")).clicked() {
                         r = Some(Request::Close { apply: true });
                     }
-                    if ui.button("Discard them and close").clicked() {
+                    if ui.button(tr("Discard them and close")).clicked() {
                         r = Some(Request::Close { apply: false });
                     }
-                    if ui.button("Keep editing").clicked() {
+                    if ui.button(tr("Keep editing")).clicked() {
                         self.confirm_close = false;
                     }
                 });
@@ -273,8 +287,8 @@ impl Setup {
         });
         if let Some(k) = key {
             self.note = Some(match self.keymap.bind(c, k) {
-                Some(prev) => format!("{} now does \"{}\" (it was \"{}\").", key_text(k), c.title(), prev.title()),
-                None => format!("{} now does \"{}\".", key_text(k), c.title()),
+                Some(prev) => trf("{} now does “{}” (it was “{}”).", &[&key_text(k), &c.title(), &prev.title()]),
+                None => trf("{} now does “{}”.", &[&key_text(k), &c.title()]),
             });
             self.capture = None;
             self.draft.keys = self.keymap.to_config();
@@ -289,8 +303,8 @@ impl Setup {
     fn inputs_tab(&mut self, ui: &mut egui::Ui, cx: &Context<'_>) {
         let found: Vec<String> = self.sources.as_ref().map(|s| s.lock().clone()).unwrap_or_default();
         match cx.ndi_info {
-            Ok(_) => ui.label(format!("NDI sources on the network: {} (the list updates by itself)", found.len())),
-            Err(e) => ui.colored_label(ERROR, format!("NDI isn't available: {e}. Only test cameras can be used.")),
+            Ok(_) => ui.label(trf("NDI sources on the network: {} (the list updates by itself)", &[&found.len()])),
+            Err(e) => ui.colored_label(ERROR, trf("NDI isn't available: {}. Only test cameras can be used.", &[e])),
         };
         ui.add_space(4.0);
         for i in 0..self.draft.inputs.len() {
@@ -303,59 +317,60 @@ impl Setup {
                 };
                 let slot = &mut self.draft.inputs[i];
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Camera slot {}", i + 1)).strong().size(17.0));
-                    ui.checkbox(&mut slot.enabled, "Enabled");
+                    ui.label(RichText::new(trf("Camera slot {}", &[&(i + 1)])).strong().size(17.0));
+                    ui.checkbox(&mut slot.enabled, tr("Enabled"));
                 });
                 egui::Grid::new(("slot", i)).num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    ui.label("Source");
+                    ui.label(tr("Source"));
                     let shown = match slot.source.as_str() {
-                        "" => "None".to_owned(),
-                        SYNTHETIC => "Test camera (generated)".to_owned(),
+                        "" => tr("None").to_owned(),
+                        SYNTHETIC => tr("Test camera (generated)").to_owned(),
                         s if found.iter().any(|f| f == s) => s.to_owned(),
-                        s => format!("{s} (not on the network)"),
+                        s => trf("{} (not on the network)", &[&s]),
                     };
                     egui::ComboBox::from_id_salt(("source", i)).width(380.0).selected_text(shown).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut slot.source, String::new(), "None");
-                        ui.selectable_value(&mut slot.source, SYNTHETIC.to_owned(), "Test camera (generated)");
+                        ui.selectable_value(&mut slot.source, String::new(), tr("None"));
+                        ui.selectable_value(&mut slot.source, SYNTHETIC.to_owned(), tr("Test camera (generated)"));
                         for f in &found {
                             ui.selectable_value(&mut slot.source, f.clone(), f);
                         }
                     });
                     ui.end_row();
-                    ui.label("Label");
+                    ui.label(tr("Label"));
                     ui.add(egui::TextEdit::singleline(&mut slot.label).hint_text(default_label).desired_width(380.0));
                     ui.end_row();
-                    ui.label("Sync offset");
+                    ui.label(tr("Sync offset"));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut slot.offset_ms).range(0..=5000).suffix(" ms").speed(1.0));
-                        ui.label(RichText::new("delay this camera's timing to line it up").weak());
+                        ui.label(RichText::new(tr("delay this camera's timing to line it up")).weak());
                     });
                     ui.end_row();
                 });
                 // Status of what's recording in this slot now.
                 if let Some(e) = &cx.pipeline.errors[i] {
-                    ui.colored_label(ERROR, format!("Not recording: {e}"));
+                    ui.colored_label(ERROR, trf("Not recording: {}", &[&i18n::status(e)]));
                 } else if let Some(cam) = cx.pipeline.camera_of(i) {
                     let h = cx.health.inputs.get(cam).cloned().unwrap_or_default();
-                    let signal = cx.pipeline.recorder.inputs[cam].stats.has_signal(Duration::from_secs(1));
+                    let signal = cx.pipeline.recorder.inputs[cam].stats.has_signal(crate::diag::NO_SIGNAL_AFTER);
+                    let losses = if h.signal_losses > 0 { trf(" · signal lost {}× so far", &[&h.signal_losses]) } else { String::new() };
                     if signal {
                         ui.colored_label(
                             OK,
-                            format!(
-                                "Recording: {} · {:.1} fps · {:.0} s in buffer · dropped {}",
-                                h.format,
-                                h.fps,
-                                h.buffer_s,
-                                h.queue_drops + h.source_drops
+                            trf(
+                                "Recording: {} · {} fps · {} s in buffer · dropped {}{}",
+                                &[&i18n::status(&h.format), &num(h.fps, 1), &num(h.buffer_s, 0), &(h.queue_drops + h.source_drops), &losses],
                             ),
                         );
                     } else {
-                        ui.colored_label(WARN, format!("No signal ({})", h.format));
+                        ui.colored_label(WARN, trf("No signal ({}){}", &[&i18n::status(&h.format), &losses]));
+                    }
+                    if h.restarts > 0 {
+                        ui.colored_label(ERROR, trf("Restarted {}× after an internal error; see the log.", &[&h.restarts]));
                     }
                 } else if slot.enabled && !slot.source.is_empty() {
-                    ui.label(RichText::new("Starts when you apply the changes.").weak());
+                    ui.label(RichText::new(tr("Starts when you apply the changes.")).weak());
                 } else {
-                    ui.label(RichText::new("Not used.").weak());
+                    ui.label(RichText::new(tr("Not used.")).weak());
                 }
             });
             ui.add_space(4.0);
@@ -365,22 +380,22 @@ impl Setup {
     fn buffer_tab(&mut self, ui: &mut egui::Ui, cx: &Context<'_>) {
         let b = &mut self.draft.buffer;
         egui::Grid::new("buffer").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-            ui.label("Buffer length");
+            ui.label(tr("Buffer length"));
             ui.add(egui::DragValue::new(&mut b.seconds).range(SECONDS_RANGE).suffix(" s").speed(1.0));
             ui.end_row();
-            ui.label("JPEG quality");
+            ui.label(tr("JPEG quality"));
             ui.add(egui::Slider::new(&mut b.jpeg_quality, QUALITY_RANGE));
             ui.end_row();
         });
-        ui.label(RichText::new("Higher quality uses more memory per second of footage. 85 is the tested default.").weak());
+        ui.label(RichText::new(tr("Higher quality uses more memory per second of footage. 85 is the tested default.")).weak());
         ui.add_space(10.0);
-        ui.label(RichText::new("Memory estimate").strong());
+        ui.label(RichText::new(tr("Memory estimate")).strong());
         let window = Duration::from_secs_f64(b.seconds);
         let mut total = 0.0;
         egui::Grid::new("ram").num_columns(3).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
-            ui.label("Camera");
-            ui.label("Format used for the estimate");
-            ui.label("Buffer + cache");
+            ui.label(tr("Camera"));
+            ui.label(tr("Format used for the estimate"));
+            ui.label(tr("Buffer + cache"));
             ui.end_row();
             for (i, s) in self.draft.inputs.iter().enumerate() {
                 if !s.enabled || s.source.is_empty() {
@@ -396,67 +411,80 @@ impl Setup {
                 let cap = buffer::capacity_for(w, h, fps, window, 0.15).min(4 << 30) as f64 / 1_048_576.0;
                 total += cap + CACHE_MB;
                 ui.label(format!("{}", i + 1));
-                ui.label(format!("{w}×{h} at {fps:.0} fps{}", if known { "" } else { " (assumed)" }));
-                ui.label(format!("{:.2} GB", (cap + CACHE_MB) / 1024.0));
+                ui.label(trf("{}×{} at {} fps{}", &[&w, &h, &num(fps, 0), &if known { "" } else { tr(" (assumed)") }]));
+                ui.label(trf("{} GB", &[&num((cap + CACHE_MB) / 1024.0, 2)]));
                 ui.end_row();
             }
         });
         ui.add_space(4.0);
-        ui.label(RichText::new(format!("Total ≈ {:.1} GB of RAM", total / 1024.0)).size(18.0).strong());
+        ui.label(RichText::new(trf("Total ≈ {} GB of RAM", &[&num(total / 1024.0, 1)])).size(18.0).strong());
+        if let Some(phys) = recorder::physical_memory_bytes() {
+            let phys_gb = phys as f64 / (1u64 << 30) as f64;
+            let share = total / 1024.0 / phys_gb;
+            if share > 0.8 {
+                ui.colored_label(
+                    ERROR,
+                    trf("More than this computer can spare ({} GB installed). Use a shorter buffer or a lower quality.", &[&num(phys_gb, 0)]),
+                );
+            } else if share > 0.6 {
+                ui.colored_label(WARN, trf("Leaves little memory for anything else ({} GB installed).", &[&num(phys_gb, 0)]));
+            } else {
+                ui.label(RichText::new(trf("This computer has {} GB.", &[&num(phys_gb, 0)])).weak());
+            }
+        }
         ui.label(
-            RichText::new(
-                "The buffer's memory fills up during the first pass through the window and then stays level. \
-                 A source that switches to a higher frame rate grows its buffer automatically.",
-            )
+            RichText::new(tr(
+                "The buffer's memory fills up during the first pass through the window and then stays level. A source that switches to a higher frame rate, or pictures that need more room than estimated, grow the buffer automatically (keeping the footage).",
+            ))
             .weak(),
         );
         if let Some(rss) = cx.health.rss_mb {
-            ui.label(format!("This program uses {:.1} GB right now.", rss / 1024.0));
+            ui.label(trf("This program uses {} GB right now.", &[&num(rss / 1024.0, 1)]));
         }
     }
 
     fn controls_tab(&mut self, ui: &mut egui::Ui) {
         let c = &mut self.draft.controls;
         egui::Grid::new("controls").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-            ui.label("Back jumps");
-            ui.add(egui::DragValue::new(&mut c.back_seconds).range(BACK_RANGE).suffix(" s").speed(0.5));
+            ui.label(tr("Back jumps"));
+            ui.add(seconds_value(&mut c.back_seconds, BACK_RANGE, 0.5, 1));
             ui.end_row();
-            ui.label("Slow motion speed");
+            ui.label(tr("Slow motion speed"));
             ui.horizontal(|ui| {
                 for r in SLOW_RATES {
-                    ui.radio_value(&mut c.slow_rate, r, format!("{r}×"));
+                    ui.radio_value(&mut c.slow_rate, r, format!("{}×", num_short(r)));
                 }
             });
             ui.end_row();
-            ui.label("At the live edge");
-            ui.checkbox(&mut c.live_at_edge, "Return to live when playback catches up");
+            ui.label(tr("At the live edge"));
+            ui.checkbox(&mut c.live_at_edge, tr("Return to live when playback catches up"));
             ui.end_row();
-            ui.label("When idle");
+            ui.label(tr("When idle"));
             ui.horizontal(|ui| {
                 let mut on = c.idle_live_seconds > 0.0;
-                if ui.checkbox(&mut on, "Return to live after").changed() {
+                if ui.checkbox(&mut on, tr("Return to live after")).changed() {
                     c.idle_live_seconds = if on { 120.0 } else { 0.0 };
                 }
                 if on {
-                    ui.add(egui::DragValue::new(&mut c.idle_live_seconds).range(5.0..=3600.0).suffix(" s").speed(1.0));
-                    ui.label("without input");
+                    ui.add(seconds_value(&mut c.idle_live_seconds, 5.0..=3600.0, 1.0, 0));
+                    ui.label(tr("without input"));
                 }
             });
             ui.end_row();
         });
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Keys").strong());
+            ui.label(RichText::new(tr("Keys")).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Reset all keys to defaults").clicked() {
+                if ui.button(tr("Reset all keys to defaults")).clicked() {
                     self.keymap = KeyMap::default();
                     self.draft.keys = self.keymap.to_config();
-                    self.note = Some("All keys are back to their defaults.".into());
+                    self.note = Some(tr("All keys are back to their defaults.").into());
                     self.capture = None;
                 }
             });
         });
-        ui.label(RichText::new("Click a key to remove it, or \"Add key\" and press the new key. Mouse and on-screen buttons always work.").weak());
+        ui.label(RichText::new(tr("Click a key to remove it, or “Add key” and press the new key. Mouse and on-screen buttons always work.")).weak());
         if let Some(n) = &self.note {
             ui.colored_label(WARN, n);
         }
@@ -465,17 +493,17 @@ impl Setup {
                 ui.label(c.title());
                 ui.horizontal(|ui| {
                     for k in self.keymap.keys(c).to_vec() {
-                        if ui.button(key_text(k)).on_hover_text("Click to remove").clicked() {
+                        if ui.button(key_text(k)).on_hover_text(tr("Click to remove")).clicked() {
                             self.keymap.unbind(c, k);
                             self.draft.keys = self.keymap.to_config();
                         }
                     }
                     if self.capture == Some(c) {
-                        ui.colored_label(WARN, "Press a key…");
-                        if ui.button("Cancel").clicked() {
+                        ui.colored_label(WARN, tr("Press a key…"));
+                        if ui.button(tr("Cancel")).clicked() {
                             self.capture = None;
                         }
-                    } else if ui.button("Add key").clicked() {
+                    } else if ui.button(tr("Add key")).clicked() {
                         self.capture = Some(c);
                         self.note = None;
                     }
@@ -486,7 +514,7 @@ impl Setup {
         let unbound = self.keymap.unbound();
         if !unbound.is_empty() {
             let names: Vec<String> = unbound.iter().map(|c| c.title()).collect();
-            ui.colored_label(WARN, format!("No key: {} (still works with the mouse where there's a button).", names.join(", ")));
+            ui.colored_label(WARN, trf("No key: {} (still works with the mouse where there's a button).", &[&names.join(", ")]));
         }
     }
 
@@ -498,18 +526,32 @@ impl Setup {
             ui.label(RichText::new(t).weak());
             ui.add_space(10.0);
         };
-        ui.checkbox(&mut d.fullscreen, "Full screen");
-        hint(ui, "Fill the whole screen. Applies at once.");
         ui.horizontal(|ui| {
-            ui.label("Monitor");
+            ui.label(tr("Language"));
+            let name = |setting: &str| match setting {
+                "en" => i18n::native_name(i18n::Lang::En).to_owned(),
+                "de" => i18n::native_name(i18n::Lang::De).to_owned(),
+                _ => trf("Automatic ({})", &[&i18n::native_name(i18n::system())]),
+            };
+            egui::ComboBox::from_id_salt("language").selected_text(name(&d.language)).show_ui(ui, |ui| {
+                for s in i18n::SETTINGS {
+                    ui.selectable_value(&mut d.language, s.to_owned(), name(s));
+                }
+            });
+        });
+        hint(ui, tr("Automatic follows the system language. Applies at once."));
+        ui.checkbox(&mut d.fullscreen, tr("Full screen"));
+        hint(ui, tr("Fill the whole screen. Applies at once."));
+        ui.horizontal(|ui| {
+            ui.label(tr("Monitor"));
             ui.add(egui::DragValue::new(&mut d.monitor).range(0..=8));
         });
-        hint(ui, "0 = where the window opens; 1, 2 … in the system's order. Applies at the next start.");
+        hint(ui, tr("0 = where the window opens; 1, 2 … in the system's order. Applies at the next start."));
         ui.horizontal(|ui| {
-            ui.label("Settings PIN");
+            ui.label(tr("Settings PIN"));
             ui.add(egui::TextEdit::singleline(&mut self.draft.setup.pin).desired_width(120.0).char_limit(12));
         });
-        hint(ui, "Leave empty for no PIN. Keeps curious hands out; it's not a password.");
+        hint(ui, tr("Leave empty for no PIN. Keeps curious hands out; it's not a password."));
         self.draft.setup.pin.retain(|c| c.is_ascii_digit());
     }
 }
@@ -523,34 +565,78 @@ fn diagnostics_tab(ui: &mut egui::Ui, cx: &Context<'_>) {
         });
     };
     match cx.ndi_info {
-        Ok(v) => row(ui, "NDI", v.clone()),
+        Ok(v) => row(ui, tr("NDI"), v.clone()),
         Err(e) => {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("NDI").strong());
+                ui.label(RichText::new(tr("NDI")).strong());
                 ui.colored_label(ERROR, e);
             });
         }
     }
-    row(ui, "Memory", cx.health.rss_mb.map_or("not available on this system".into(), |m| format!("{m:.0} MB")));
-    row(ui, "Screen updates", format!("{:.0} per second", cx.health.ui_fps));
-    row(ui, "Config file", cx.config_path.display().to_string());
-    row(ui, "Version", env!("CARGO_PKG_VERSION").to_owned());
+    row(ui, tr("Memory"), cx.health.rss_mb.map_or(tr("not available on this system").into(), |m| format!("{m:.0} MB")));
+    row(
+        ui,
+        tr("CPU"),
+        cx.health.cpu_pct.map_or(tr("not available on this system").into(), |c| trf("{} % of {} cores", &[&num(c, 0), &cx.health.cores])),
+    );
+    row(ui, tr("Screen updates"), trf("{} per second", &[&num(cx.health.ui_fps, 0)]));
+    row(ui, tr("Config file"), cx.config_path.display().to_string());
+    row(ui, tr("Version"), env!("CARGO_PKG_VERSION").to_owned());
+    match crate::log::path() {
+        Some(p) => {
+            row(ui, tr("Log file"), p.display().to_string());
+            if ui.button(tr("Show the log folder")).clicked()
+                && let Some(dir) = p.parent()
+            {
+                open_folder(dir);
+            }
+        }
+        None => row(ui, tr("Log file"), tr("none (couldn't create one; see the terminal output)").into()),
+    }
     ui.add_space(8.0);
-    ui.label(RichText::new("Inputs").strong());
+    ui.label(RichText::new(tr("Inputs")).strong());
     for (cam, h) in cx.health.inputs.iter().enumerate() {
         let slot = cx.pipeline.slots.get(cam).map_or(0, |s| s + 1);
         egui::Frame::new().fill(Color32::from_rgb(34, 34, 40)).corner_radius(6).inner_margin(8).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(format!("Camera {} (slot {slot})", cam + 1)).strong());
+            ui.label(RichText::new(trf("Camera {} (slot {})", &[&(cam + 1), &slot])).strong());
             let mono = |t: String| RichText::new(t).monospace().size(12.0);
-            ui.label(mono(format!("{:.1} fps   encode {:.1} ms   drops: queue {} source {}", h.fps, h.encode_ms, h.queue_drops, h.source_drops)));
-            ui.label(mono(format!("buffer {:.1} s   {:.0} of {:.0} MB   cache {:.0} MB", h.buffer_s, h.buffer_mb, h.capacity_mb, h.cache_mb)));
-            ui.add(egui::Label::new(mono(h.format.clone())).wrap());
+            ui.label(mono(trf(
+                "{} fps   encode {} ms   drops: queue {} source {}",
+                &[&num(h.fps, 1), &num(h.encode_ms, 1), &h.queue_drops, &h.source_drops],
+            )));
+            ui.label(mono(trf(
+                "buffer {} s   {} of {} MB   cache {} MB",
+                &[&num(h.buffer_s, 1), &num(h.buffer_mb, 0), &num(h.capacity_mb, 0), &num(h.cache_mb, 0)],
+            )));
+            ui.add(egui::Label::new(mono(i18n::status(&h.format))).wrap());
+            let signal = if h.has_signal { tr("signal ok") } else { tr("NO SIGNAL") };
+            ui.label(mono(trf("{}   lost {}×   buffer grown {}×   encode errors {}", &[&signal, &h.signal_losses, &h.buffer_grown, &h.encode_errors])));
+            if h.window_s > 0.0 && h.buffer_s < h.window_s * 0.97 {
+                ui.label(mono(trf("holds {} of {} s (still filling, or the buffer is full)", &[&num(h.buffer_s, 1), &num(h.window_s, 0)])));
+            }
+            if h.restarts > 0 {
+                ui.colored_label(ERROR, trf("restarted {}× after internal errors; last: {}", &[&h.restarts, &h.last_error.as_deref().unwrap_or("?")]));
+            }
         });
         ui.add_space(4.0);
     }
     if cx.health.inputs.is_empty() {
-        ui.label(RichText::new("No inputs are recording.").weak());
+        ui.label(RichText::new(tr("No inputs are recording.")).weak());
+    }
+}
+
+/// Open a folder in Finder / Explorer.
+fn open_folder(dir: &Path) {
+    let cmd = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    if let Err(e) = std::process::Command::new(cmd).arg(dir).spawn() {
+        crate::log::warn(format!("couldn't open {}: {e}", dir.display()));
     }
 }
 
@@ -599,9 +685,9 @@ fn pin_prompt(ctx: &egui::Context, p: &mut PinPrompt, pin: &str) -> Option<bool>
         .show(ctx, |ui| {
             ui.set_width(340.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("Settings").size(26.0).strong().color(Color32::from_gray(235)));
+                ui.label(RichText::new(tr("Settings")).size(26.0).strong().color(Color32::from_gray(235)));
                 ui.add_space(4.0);
-                ui.label(RichText::new("Enter the PIN to open the settings.").size(16.0).color(Color32::from_gray(150)));
+                ui.label(RichText::new(tr("Enter the PIN to open the settings.")).size(16.0).color(Color32::from_gray(150)));
                 ui.add_space(18.0);
                 let field = egui::TextEdit::singleline(&mut p.text)
                     .password(true)
@@ -619,8 +705,8 @@ fn pin_prompt(ctx: &egui::Context, p: &mut PinPrompt, pin: &str) -> Option<bool>
                 ui.add_space(8.0);
                 // Always the same height, so the dialog doesn't jump.
                 let (msg, color) = match (p.wrong, waiting) {
-                    (true, true) => ("Wrong PIN. One moment …", WARN),
-                    (true, false) => ("Wrong PIN. Try again.", ERROR),
+                    (true, true) => (tr("Wrong PIN. One moment …"), WARN),
+                    (true, false) => (tr("Wrong PIN. Try again."), ERROR),
                     _ => (" ", Color32::TRANSPARENT),
                 };
                 ui.label(RichText::new(msg).size(16.0).color(color));
@@ -633,10 +719,10 @@ fn pin_prompt(ctx: &egui::Context, p: &mut PinPrompt, pin: &str) -> Option<bool>
                     // Two buttons, centred under the field.
                     let w = 140.0 * 2.0 + ui.spacing().item_spacing.x;
                     ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
-                    if ui.add(button("Cancel", Color32::from_gray(58))).clicked() {
+                    if ui.add(button(tr("Cancel"), Color32::from_gray(58))).clicked() {
                         result = Some(false);
                     }
-                    let open = ui.add_enabled(!waiting && !p.text.is_empty(), button("Open", Color32::from_rgb(52, 110, 210)));
+                    let open = ui.add_enabled(!waiting && !p.text.is_empty(), button(tr("Open"), Color32::from_rgb(52, 110, 210)));
                     if (open.clicked() || enter) && p.submit(pin, Instant::now()) {
                         result = Some(true);
                     }
@@ -657,10 +743,19 @@ pub fn live_part(draft: &Config, running: &Config) -> Config {
     for (d, r) in c.inputs.iter_mut().zip(&running.inputs) {
         d.source = r.source.clone();
         d.enabled = r.enabled;
-        d.offset_ms = r.offset_ms;
     }
     c.buffer = running.buffer.clone();
     c
+}
+
+/// A seconds field that shows and accepts the decimal comma in German.
+fn seconds_value(v: &mut f64, range: std::ops::RangeInclusive<f64>, speed: f64, decimals: usize) -> egui::DragValue<'_> {
+    egui::DragValue::new(v)
+        .range(range)
+        .speed(speed)
+        .suffix(" s")
+        .custom_formatter(move |x, _| num(x, decimals))
+        .custom_parser(|t| t.trim().trim_end_matches('s').trim().replace(',', ".").parse().ok())
 }
 
 #[cfg(test)]
@@ -691,11 +786,13 @@ mod tests {
         let mut draft = running.clone();
         draft.inputs[0].source = "B".into();
         draft.inputs[0].label = "Front".into();
+        draft.inputs[0].offset_ms = 120;
         draft.buffer.seconds = 120.0;
         draft.controls.back_seconds = 10.0;
         let live = live_part(&draft, &running);
         assert_eq!(live.inputs[0].source, "A");
         assert_eq!(live.inputs[0].label, "Front");
+        assert_eq!(live.inputs[0].offset_ms, 120, "sync offsets apply at once");
         assert_eq!(live.buffer.seconds, 60.0);
         assert_eq!(live.controls.back_seconds, 10.0);
     }

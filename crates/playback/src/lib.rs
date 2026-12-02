@@ -122,6 +122,8 @@ pub struct CacheStats {
     pub bytes: usize,
     pub hits: u64,
     pub misses: u64,
+    /// Times the decode worker restarted after a panic.
+    pub restarts: u64,
 }
 
 struct Tile {
@@ -129,6 +131,9 @@ struct Tile {
     shared: Arc<Shared>,
     shown: Option<Arc<Picture>>,
     thread: Option<JoinHandle<()>>,
+    /// Sync offset: this camera is shown this much later than it arrived
+    /// (µs, ≥ 0), live and in replay, so it lines up with slower cameras.
+    delay_us: i64,
 }
 
 pub struct Engine {
@@ -148,9 +153,20 @@ impl Engine {
                 let ahead = cfg.decode_ahead;
                 let thread = std::thread::Builder::new()
                     .name(format!("playback-{}", i + 1))
-                    .spawn(move || worker::run(s, r, l, ahead, n))
+                    .spawn(move || {
+                        // A panic (e.g. a corrupt frame hitting a decoder bug) restarts
+                        // the worker instead of freezing this camera for the day.
+                        loop {
+                            let run = std::panic::AssertUnwindSafe(|| worker::run(s.clone(), r.clone(), l.clone(), ahead, n.clone()));
+                            if std::panic::catch_unwind(run).is_ok() || s.stopping() {
+                                return;
+                            }
+                            s.restarts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            std::thread::sleep(std::time::Duration::from_millis(200));
+                        }
+                    })
                     .expect("spawn playback worker");
-                Tile { input, shared, shown: None, thread: Some(thread) }
+                Tile { input, shared, shown: None, thread: Some(thread), delay_us: 0 }
             })
             .collect();
         Engine { playhead: Playhead::new(cfg.playhead), tiles, focus: None }
@@ -169,6 +185,18 @@ impl Engine {
         if cfg != self.playhead.cfg {
             self.playhead.set_config(clock::now_us(), cfg);
         }
+    }
+
+    /// Sync offsets per tile (missing entries = none). Each camera is shown
+    /// that much later than it arrived; applies at once, live and in replay.
+    pub fn set_delays(&mut self, delays: &[Duration]) {
+        for (i, t) in self.tiles.iter_mut().enumerate() {
+            t.delay_us = delays.get(i).map_or(0, |d| d.as_micros() as i64);
+        }
+    }
+
+    pub fn delays(&self) -> Vec<Duration> {
+        self.tiles.iter().map(|t| Duration::from_micros(t.delay_us as u64)).collect()
     }
 
     /// The enlarged camera: shown at full size and used for frame steps.
@@ -202,18 +230,27 @@ impl Engine {
         // Oldest: the moment from which every input that started (or still
         // has footage) at about the same time can show a frame. Inputs whose
         // footage begins much later (connected later) don't hold the others back.
-        let oldest: Vec<i64> = self.tiles.iter().filter_map(|t| t.input.ring.oldest()).map(|m| m.pts_us).collect();
+        // A delayed camera can show a moment only `delay` after its oldest frame.
+        let oldest: Vec<i64> = self.tiles.iter().filter_map(|t| t.input.ring.oldest().map(|m| m.pts_us + t.delay_us)).collect();
         if let Some(&first) = oldest.iter().min() {
             b.oldest = oldest.iter().copied().filter(|&o| o - first <= OLDEST_SPREAD_US).max();
         }
         b
     }
 
-    /// The moment on screen while live: the newest picture shown.
+    /// The moment on screen while live: the newest picture shown (a delayed
+    /// camera's picture counts at the moment it stands for).
     fn live_pts(&self, now: i64, b: Bounds) -> i64 {
         self.tiles
             .iter()
-            .filter_map(|t| t.shown.as_ref().filter(|p| p.seq.is_none()).map(|p| p.pts_us))
+            .filter_map(|t| {
+                let p = t.shown.as_ref()?;
+                if t.delay_us == 0 {
+                    p.seq.is_none().then_some(p.pts_us)
+                } else {
+                    Some((p.pts_us + t.delay_us).min(now))
+                }
+            })
             .max()
             .or(b.newest)
             .unwrap_or(now)
@@ -235,8 +272,11 @@ impl Engine {
             Action::Seek(pts) => ph.seek(now, pts, b),
             Action::Step(n) => {
                 let here = ph.position(now).unwrap_or(live_pts);
-                if let Some(m) = self.reference_ring().and_then(|r| r.step_from(here, n)) {
-                    self.playhead.seek(now, m.pts_us, b);
+                // Step through the reference camera's own frames (in its time).
+                if let Some((r, d)) = self.reference_ring()
+                    && let Some(m) = r.step_from(here - d, n)
+                {
+                    self.playhead.seek(now, m.pts_us + d, b);
                 } else {
                     self.playhead.seek(now, here, b);
                 }
@@ -246,17 +286,18 @@ impl Engine {
 
     /// Ring that defines "one frame" for stepping: the focused camera, else
     /// the input with the highest frame rate in its buffer.
-    fn reference_ring(&self) -> Option<&Arc<Ring>> {
+    /// The ring frame steps follow, and that camera's delay.
+    fn reference_ring(&self) -> Option<(&Arc<Ring>, i64)> {
         if let Some(t) = self.focus.and_then(|f| self.tiles.get(f))
             && !t.input.ring.is_empty()
         {
-            return Some(&t.input.ring);
+            return Some((&t.input.ring, t.delay_us));
         }
         self.tiles
             .iter()
-            .map(|t| &t.input.ring)
-            .filter(|r| r.len() >= 2)
-            .max_by(|a, b| fps_of(a).total_cmp(&fps_of(b)))
+            .filter(|t| t.input.ring.len() >= 2)
+            .max_by(|a, b| fps_of(&a.input.ring).total_cmp(&fps_of(&b.input.ring)))
+            .map(|t| (&t.input.ring, t.delay_us))
     }
 
     pub fn tick(&mut self) -> View {
@@ -273,7 +314,13 @@ impl Engine {
         for i in 0..self.tiles.len() {
             let scale = self.scale(i);
             let t = &mut self.tiles[i];
-            match position {
+            // A delayed camera shows stored frames even while live.
+            let at = match position {
+                None if t.delay_us > 0 => Some(now - t.delay_us),
+                None => None,
+                Some(pos) => Some(pos - t.delay_us),
+            };
+            match at {
                 None => {
                     t.shared.request(Work::Live, scale);
                     if let Some(p) = t.shared.live_picture.lock().clone() {
@@ -295,6 +342,8 @@ impl Engine {
                     if t.shown.as_ref().is_some_and(|p| p.pts_us > m.pts_us && p.pts_us <= pos) {
                         continue;
                     }
+                    // Live with a delay always moves forward.
+                    let dir = if position.is_none() { Direction::Forward } else { dir };
                     t.shared.request(Work::Replay { target: m.seq, dir }, scale);
                     let mut cache = t.shared.cache.lock();
                     if let Some(p) = cache.get(m.seq, scale) {
@@ -322,7 +371,7 @@ impl Engine {
             .get(input)
             .map(|t| {
                 let c = t.shared.cache.lock();
-                CacheStats { bytes: c.bytes(), hits: c.hits, misses: c.misses }
+                CacheStats { bytes: c.bytes(), hits: c.hits, misses: c.misses, restarts: t.shared.restarts.load(std::sync::atomic::Ordering::Relaxed) }
             })
             .unwrap_or_default()
     }

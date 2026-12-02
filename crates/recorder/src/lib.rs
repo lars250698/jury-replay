@@ -11,7 +11,12 @@
 //! frame is dropped from the recording (and counted), but the live view still
 //! gets it. One encoder thread per input keeps that input's frames in order,
 //! which the ring requires.
+//!
+//! Both threads restart themselves after a panic (counted in
+//! [`InputStats::restarts`]), so one bad frame can't end an input's
+//! recording for the rest of the day.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::thread::JoinHandle;
@@ -38,8 +43,6 @@ pub enum SourceKind {
 pub struct InputConfig {
     pub label: String,
     pub source: SourceKind,
-    /// Subtracted from arrival time, to line up a camera that lags the others.
-    pub offset: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -115,6 +118,12 @@ pub struct InputStats {
     pub last_frame_us: AtomicI64,
     /// e.g. "1920x1080 UYVY 50/1", or a status like "connecting".
     pub format: Mutex<String>,
+    /// Times a capture or encoder thread restarted after a panic.
+    pub restarts: AtomicU64,
+    /// Times the ring was enlarged because footage didn't fit the window.
+    pub buffer_grown: AtomicU64,
+    /// The most recent internal error (panic message), for diagnostics.
+    pub last_error: Mutex<Option<String>>,
 }
 
 impl InputStats {
@@ -129,17 +138,19 @@ impl InputStats {
     }
 }
 
-/// Resident memory of this process in bytes (current on macOS, peak on
-/// other Unix systems; `None` where not available yet, e.g. Windows).
-pub fn process_rss_bytes() -> Option<u64> {
+/// Memory used by this process in bytes (physical footprint on macOS, peak
+/// resident size on other Unix systems; `None` where not available yet, e.g.
+/// Windows).
+pub fn process_memory_bytes() -> Option<u64> {
+    // The physical footprint (what Activity Monitor shows as "Memory"): unlike
+    // the resident size it includes memory macOS has compressed or swapped,
+    // so it doesn't swing when other programs need RAM.
     #[cfg(target_os = "macos")]
-    // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
+    // SAFETY: proc_pid_rusage fills the rusage_info_v2 struct we pass.
     unsafe {
-        let mut info: libc::proc_taskinfo = std::mem::zeroed();
-        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
-        let n = libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTASKINFO, 0, &mut info as *mut _ as *mut libc::c_void, size);
-        if n == size {
-            return Some(info.pti_resident_size);
+        let mut info: libc::rusage_info_v2 = std::mem::zeroed();
+        if libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V2, &mut info as *mut _ as *mut libc::rusage_info_t) == 0 {
+            return Some(info.ri_phys_footprint);
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -148,6 +159,43 @@ pub fn process_rss_bytes() -> Option<u64> {
         let mut ru: libc::rusage = std::mem::zeroed();
         if libc::getrusage(libc::RUSAGE_SELF, &mut ru) == 0 {
             return Some(ru.ru_maxrss as u64 * 1024);
+        }
+    }
+    None
+}
+
+/// CPU time used by this process so far (all threads, user + system).
+/// `None` where not available yet (Windows).
+pub fn process_cpu_time() -> Option<Duration> {
+    #[cfg(unix)]
+    // SAFETY: getrusage fills the struct we pass.
+    unsafe {
+        let mut ru: libc::rusage = std::mem::zeroed();
+        if libc::getrusage(libc::RUSAGE_SELF, &mut ru) == 0 {
+            let us = |t: libc::timeval| t.tv_sec as u64 * 1_000_000 + t.tv_usec as u64;
+            return Some(Duration::from_micros(us(ru.ru_utime) + us(ru.ru_stime)));
+        }
+    }
+    None
+}
+
+/// Installed RAM in bytes. `None` where not available yet (Windows).
+pub fn physical_memory_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    // SAFETY: hw.memsize is a u64; sysctlbyname writes at most `len` bytes.
+    unsafe {
+        let mut v: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        if libc::sysctlbyname(c"hw.memsize".as_ptr(), &mut v as *mut u64 as *mut libc::c_void, &mut len, std::ptr::null_mut(), 0) == 0 {
+            return Some(v);
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    // SAFETY: sysconf has no preconditions.
+    unsafe {
+        let (pages, size) = (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE));
+        if pages > 0 && size > 0 {
+            return Some(pages as u64 * size as u64);
         }
     }
     None
@@ -236,7 +284,6 @@ fn spawn_input(idx: usize, config: InputConfig, mut source: Box<dyn Source>, cfg
     let stats = Arc::new(InputStats::default());
     *stats.format.lock() = "connecting".into();
     let (tx, rx): (ChanTx<Arc<LiveFrame>>, ChanRx<Arc<LiveFrame>>) = bounded(4);
-    let offset_us = config.offset.as_micros() as i64;
     let max_pixels = cfg.max_pixels;
 
     let capture = {
@@ -244,126 +291,206 @@ fn spawn_input(idx: usize, config: InputConfig, mut source: Box<dyn Source>, cfg
         std::thread::Builder::new()
             .name(format!("capture-{}", idx + 1))
             .spawn(move || {
-                let mut last_pts = i64::MIN;
-                let mut last_arrival: Option<i64> = None;
-                let mut interval_us = 0.0f64; // smoothed frame interval
-                let mut samples = 0u32; // intervals since the last gap
-                let mut last_format_update = Instant::now() - Duration::from_secs(10);
-                while !stop.load(Ordering::Relaxed) {
-                    let status = source.capture(Duration::from_millis(200), &mut |raw: RawFrame<'_>| {
-                        let now = clock::now_us();
-                        let (w, h) = (raw.frame.width, raw.frame.height);
-                        if w * h > max_pixels {
-                            stats.oversize_refused.fetch_add(1, Ordering::Relaxed);
-                            *stats.format.lock() = format!("{w}x{h} is larger than supported");
-                            return;
-                        }
-                        // Measure the real arrival rate (smoothed; a gap over 1 s restarts it).
-                        // Frames often arrive in a burst right after connecting, so the
-                        // value is published only after ~1 s worth of intervals.
-                        if let Some(prev) = last_arrival {
-                            let d = (now - prev) as f64;
-                            if d > 0.0 && d < 1_000_000.0 {
-                                interval_us = if samples == 0 { d } else { interval_us * 0.95 + d * 0.05 };
-                                samples += 1;
-                                let warm = samples as f64 * interval_us >= 1_000_000.0 && samples >= 10;
-                                if warm {
-                                    stats.measured_mfps.store((1e9 / interval_us) as u64, Ordering::Relaxed);
-                                }
-                            } else {
-                                samples = 0;
-                            }
-                        }
-                        last_arrival = Some(now);
-                        // Strictly increasing per input, even if two frames land in the same µs.
-                        let pts = (now - offset_us).max(last_pts + 1);
-                        last_pts = pts;
-                        // Copy out of the source's buffer, dropping any stride padding.
-                        let mut uyvy = Vec::with_capacity(w * 2 * h);
-                        for row in 0..h {
-                            let s = row * raw.frame.stride;
-                            uyvy.extend_from_slice(&raw.frame.data[s..s + w * 2]);
-                        }
-                        let frame = Arc::new(LiveFrame { pts_us: pts, width: w, height: h, uyvy, fps: raw.fps, sender_ts: raw.sender_ts });
-                        *live.lock() = Some(frame.clone());
-                        stats.captured.fetch_add(1, Ordering::Relaxed);
-                        stats.last_frame_us.store(now.max(1), Ordering::Relaxed);
-                        match tx.try_send(frame) {
-                            Ok(()) => {}
-                            Err(TrySendError::Full(_)) => {
-                                stats.queue_dropped.fetch_add(1, Ordering::Relaxed);
-                            }
-                            Err(TrySendError::Disconnected(_)) => {}
-                        }
-                        if last_format_update.elapsed() > Duration::from_secs(1) {
-                            *stats.format.lock() = format!("{}x{} {} {:.2} fps (measured {:.1})", w, h, raw.format, raw.fps, stats.measured_fps());
-                            last_format_update = Instant::now();
-                        }
-                    });
-                    match status {
-                        CaptureStatus::Frame | CaptureStatus::Timeout => {}
-                        CaptureStatus::Unsupported(what) => *stats.format.lock() = format!("unsupported format {what}"),
-                        CaptureStatus::Lost => *stats.format.lock() = "connection lost, retrying".into(),
-                    }
-                    stats.source_dropped.store(source.dropped(), Ordering::Relaxed);
-                }
+                let cx = CaptureCx { live, stats, stop, tx, max_pixels };
+                supervise(&cx.stats, &cx.stop, || run_capture(&mut *source, &cx));
             })
             .expect("spawn capture thread")
     };
 
     let encoder = {
-        let (ring, stats) = (ring.clone(), stats.clone());
+        let (ring, stats, stop) = (ring.clone(), stats.clone(), stop.clone());
         std::thread::Builder::new()
             .name(format!("encode-{}", idx + 1))
             .spawn(move || {
-                let mut enc = match Encoder::new(cfg.jpeg_quality, cfg.subsampling) {
-                    Ok(e) => e,
-                    Err(e) => {
-                        *stats.format.lock() = format!("encoder error: {e}");
-                        return;
-                    }
-                };
-                let mut jpeg = Vec::new();
-                let mut sized: Option<(usize, usize, f64)> = None;
-                let mut thinner = Decimator::new(cfg.max_fps);
-                // Ends when the capture thread exits and drops the sender.
-                for frame in rx {
-                    // Thin sources faster than max_fps (arrival jitter is tolerated).
-                    if !thinner.admit(frame.pts_us) {
-                        stats.rate_skipped.fetch_add(1, Ordering::Relaxed);
-                        continue;
-                    }
-                    // Size for the higher of declared and measured rate, within limits.
-                    let measured = stats.measured_fps();
-                    let fps = sizing_fps(frame.fps, measured, cfg.max_fps);
-                    let resize = match sized {
-                        None => true,
-                        Some((w, h, f)) => w != frame.width || h != frame.height || fps > f * 1.05,
-                    };
-                    if resize {
-                        let want = buffer::capacity_for(frame.width as u32, frame.height as u32, fps, cfg.window, cfg.bytes_per_pixel)
-                            .min(cfg.max_bytes_per_input);
-                        // Grows only if needed, keeping stored footage.
-                        ring.ensure_capacity(want);
-                        stats.sized_for_mfps.store((fps * 1000.0) as u64, Ordering::Relaxed);
-                        sized = Some((frame.width, frame.height, fps));
-                    }
-                    let t0 = Instant::now();
-                    if enc.encode_uyvy(&frame.as_uyvy(), &mut jpeg).is_err() {
-                        stats.encode_errors.fetch_add(1, Ordering::Relaxed);
-                        continue;
-                    }
-                    stats.encode_us_total.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
-                    // Rejections (too large / not monotonic) are counted by the ring.
-                    if ring.push(frame.pts_us, frame.width as u32, frame.height as u32, frame.sender_ts, &jpeg).is_ok() {
-                        stats.encoded.fetch_add(1, Ordering::Relaxed);
-                    }
-                }
+                supervise(&stats, &stop, || run_encoder(&rx, &ring, &stats, &cfg));
             })
             .expect("spawn encoder thread")
     };
 
     Input { config, ring, live, stats, threads: vec![capture, encoder] }
+}
+
+/// Runs `body` until it returns normally; after a panic, records it and runs
+/// it again (unless stopping). The panic itself is reported by the panic hook.
+fn supervise(stats: &InputStats, stop: &AtomicBool, mut body: impl FnMut()) {
+    loop {
+        match catch_unwind(AssertUnwindSafe(&mut body)) {
+            Ok(()) => return,
+            Err(payload) => {
+                let msg = panic_message(&*payload);
+                stats.restarts.fetch_add(1, Ordering::Relaxed);
+                *stats.last_error.lock() = Some(msg);
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                // Don't spin if it fails at once again.
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+}
+
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_owned()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic".to_owned()
+    }
+}
+
+struct CaptureCx {
+    live: Arc<Mutex<Option<Arc<LiveFrame>>>>,
+    stats: Arc<InputStats>,
+    stop: Arc<AtomicBool>,
+    tx: ChanTx<Arc<LiveFrame>>,
+    max_pixels: usize,
+}
+
+/// Capture loop: source → live slot + encoder queue. Returns when stopping.
+fn run_capture(source: &mut dyn Source, cx: &CaptureCx) {
+    let CaptureCx { live, stats, stop, tx, max_pixels } = cx;
+    let max_pixels = *max_pixels;
+    let mut last_pts = i64::MIN;
+    let mut last_arrival: Option<i64> = None;
+    let mut interval_us = 0.0f64; // smoothed frame interval
+    let mut samples = 0u32; // intervals since the last gap
+    let mut last_format_update = Instant::now() - Duration::from_secs(10);
+    while !stop.load(Ordering::Relaxed) {
+        let status = source.capture(Duration::from_millis(200), &mut |raw: RawFrame<'_>| {
+            let now = clock::now_us();
+            let (w, h) = (raw.frame.width, raw.frame.height);
+            if w * h > max_pixels {
+                stats.oversize_refused.fetch_add(1, Ordering::Relaxed);
+                *stats.format.lock() = format!("{w}x{h} is larger than supported");
+                return;
+            }
+            // Measure the real arrival rate (smoothed; a gap over 1 s restarts it).
+            // Frames often arrive in a burst right after connecting, so the
+            // value is published only after ~1 s worth of intervals.
+            if let Some(prev) = last_arrival {
+                let d = (now - prev) as f64;
+                if d > 0.0 && d < 1_000_000.0 {
+                    interval_us = if samples == 0 { d } else { interval_us * 0.95 + d * 0.05 };
+                    samples += 1;
+                    let warm = samples as f64 * interval_us >= 1_000_000.0 && samples >= 10;
+                    if warm {
+                        stats.measured_mfps.store((1e9 / interval_us) as u64, Ordering::Relaxed);
+                    }
+                } else {
+                    samples = 0;
+                }
+            }
+            last_arrival = Some(now);
+            // Arrival time; strictly increasing per input, even if two frames
+            // land in the same µs. (Sync offsets are applied at playback.)
+            let pts = now.max(last_pts + 1);
+            last_pts = pts;
+            // Copy out of the source's buffer, dropping any stride padding.
+            let mut uyvy = Vec::with_capacity(w * 2 * h);
+            for row in 0..h {
+                let s = row * raw.frame.stride;
+                uyvy.extend_from_slice(&raw.frame.data[s..s + w * 2]);
+            }
+            let frame = Arc::new(LiveFrame { pts_us: pts, width: w, height: h, uyvy, fps: raw.fps, sender_ts: raw.sender_ts });
+            *live.lock() = Some(frame.clone());
+            stats.captured.fetch_add(1, Ordering::Relaxed);
+            stats.last_frame_us.store(now.max(1), Ordering::Relaxed);
+            match tx.try_send(frame) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    stats.queue_dropped.fetch_add(1, Ordering::Relaxed);
+                }
+                Err(TrySendError::Disconnected(_)) => {}
+            }
+            if last_format_update.elapsed() > Duration::from_secs(1) {
+                *stats.format.lock() = format!("{}x{} {} {:.2} fps (measured {:.1})", w, h, raw.format, raw.fps, stats.measured_fps());
+                last_format_update = Instant::now();
+            }
+        });
+        match status {
+            CaptureStatus::Frame | CaptureStatus::Timeout => {}
+            CaptureStatus::Unsupported(what) => *stats.format.lock() = format!("unsupported format {what}"),
+            CaptureStatus::Lost => *stats.format.lock() = "connection lost, retrying".into(),
+        }
+        stats.source_dropped.store(source.dropped(), Ordering::Relaxed);
+    }
+}
+
+/// Encoder loop: queue → JPEG → ring. Returns when the capture side is gone.
+fn run_encoder(rx: &ChanRx<Arc<LiveFrame>>, ring: &Ring, stats: &InputStats, cfg: &RecorderConfig) {
+    let mut enc = match Encoder::new(cfg.jpeg_quality, cfg.subsampling) {
+        Ok(e) => e,
+        Err(e) => {
+            *stats.format.lock() = format!("encoder error: {e}");
+            return;
+        }
+    };
+    let mut jpeg = Vec::new();
+    let mut sized: Option<(usize, usize, f64)> = None;
+    let mut thinner = Decimator::new(cfg.max_fps);
+    let mut last_fill_check = Instant::now();
+    let mut space_evictions = ring.stats().evicted_by_space;
+    // Ends when the capture thread exits and drops the sender.
+    for frame in rx {
+        // Thin sources faster than max_fps (arrival jitter is tolerated).
+        if !thinner.admit(frame.pts_us) {
+            stats.rate_skipped.fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        // Size for the higher of declared and measured rate, within limits.
+        let measured = stats.measured_fps();
+        let fps = sizing_fps(frame.fps, measured, cfg.max_fps);
+        let resize = match sized {
+            None => true,
+            Some((w, h, f)) => w != frame.width || h != frame.height || fps > f * 1.05,
+        };
+        if resize {
+            let want = buffer::capacity_for(frame.width as u32, frame.height as u32, fps, cfg.window, cfg.bytes_per_pixel)
+                .min(cfg.max_bytes_per_input);
+            // Grows only if needed, keeping stored footage.
+            ring.ensure_capacity(want);
+            stats.sized_for_mfps.store((fps * 1000.0) as u64, Ordering::Relaxed);
+            sized = Some((frame.width, frame.height, fps));
+        }
+        let t0 = Instant::now();
+        if enc.encode_uyvy(&frame.as_uyvy(), &mut jpeg).is_err() {
+            stats.encode_errors.fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        stats.encode_us_total.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
+        // Rejections (too large / not monotonic) are counted by the ring.
+        if ring.push(frame.pts_us, frame.width as u32, frame.height as u32, frame.sender_ts, &jpeg).is_ok() {
+            stats.encoded.fetch_add(1, Ordering::Relaxed);
+        }
+        // Buffer full: the picture compresses worse than the size estimate,
+        // so space runs out before the window does. Grow, keeping footage.
+        if last_fill_check.elapsed() >= Duration::from_secs(1) {
+            last_fill_check = Instant::now();
+            let st = ring.stats();
+            let evicting = st.evicted_by_space > space_evictions;
+            space_evictions = st.evicted_by_space;
+            if evicting && let Some(want) = grow_target(&st, cfg.window, cfg.max_bytes_per_input) {
+                ring.ensure_capacity(want);
+                stats.buffer_grown.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// New arena size when footage is being pushed out by space before the time
+/// window is reached: enough for the whole window at the current bytes per
+/// second, plus 15 %, up to `max`. `None` if no growth is needed or possible.
+fn grow_target(st: &buffer::RingStats, window: Duration, max: usize) -> Option<usize> {
+    let span = st.span().as_secs_f64();
+    let win = window.as_secs_f64();
+    if span <= 0.0 || span >= win * 0.97 || st.capacity_bytes >= max {
+        return None;
+    }
+    let need = (st.bytes_used as f64 * win / span * 1.15) as usize;
+    let want = need.min(max);
+    (want > st.capacity_bytes).then_some(want)
 }
 
 /// Lets through at most `max_fps` frames per second on average. Keeps a
@@ -413,7 +540,6 @@ mod tests {
             .map(|cam| InputConfig {
                 label: format!("cam {cam}"),
                 source: SourceKind::Synthetic { width: 320, height: 180, fps: 30, camera: cam },
-                offset: Duration::ZERO,
             })
             .collect();
         let mut rec = Recorder::start(&cfg, inputs, None).unwrap();
@@ -492,7 +618,6 @@ mod tests {
         let mk = |w, fps, cam| InputConfig {
             label: String::new(),
             source: SourceKind::Synthetic { width: w, height: 64, fps, camera: cam },
-            offset: Duration::ZERO,
         };
         let mut rec = Recorder::start(&cfg, vec![mk(64, 100, 1), mk(256, 30, 2)], None).unwrap();
         std::thread::sleep(Duration::from_millis(1000));
@@ -508,19 +633,78 @@ mod tests {
         assert!(big.stats.oversize_refused.load(Ordering::Relaxed) > 10);
     }
 
+    /// A source that panics on every 20th frame.
+    struct Flaky {
+        inner: SyntheticSource,
+        n: u64,
+    }
+
+    impl Source for Flaky {
+        fn capture(&mut self, timeout: Duration, sink: &mut dyn FnMut(RawFrame<'_>)) -> CaptureStatus {
+            self.n += 1;
+            if self.n.is_multiple_of(20) {
+                panic!("test panic {}", self.n);
+            }
+            self.inner.capture(timeout, sink)
+        }
+    }
+
     #[test]
-    fn offset_shifts_timestamps_back() {
+    fn capture_restarts_after_a_panic() {
+        // Keep the test output quiet.
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
         let cfg = RecorderConfig { window: Duration::from_secs(2), ..Default::default() };
-        let mk = |cam, ms| InputConfig {
-            label: String::new(),
-            source: SourceKind::Synthetic { width: 64, height: 64, fps: 50, camera: cam },
-            offset: Duration::from_millis(ms),
+        let stop = Arc::new(AtomicBool::new(false));
+        let src = Box::new(Flaky { inner: SyntheticSource::new(64, 64, 50, 1), n: 0 });
+        let ic = InputConfig { label: String::new(), source: SourceKind::Synthetic { width: 64, height: 64, fps: 50, camera: 1 } };
+        let mut input = spawn_input(0, ic, src, cfg, stop.clone());
+        std::thread::sleep(Duration::from_millis(1500));
+        stop.store(true, Ordering::Relaxed);
+        for t in input.threads.drain(..) {
+            t.join().unwrap();
+        }
+        std::panic::set_hook(prev);
+        let restarts = input.stats.restarts.load(Ordering::Relaxed);
+        let encoded = input.stats.encoded.load(Ordering::Relaxed);
+        assert!(restarts >= 2, "restarts {restarts}");
+        assert!(encoded >= 40, "kept recording after panics: {encoded} frames");
+        let err = input.stats.last_error.lock().clone().unwrap_or_default();
+        assert!(err.starts_with("test panic"), "last error {err:?}");
+        input.ring.check_invariants();
+    }
+
+    #[test]
+    fn full_buffer_grows_to_hold_the_window() {
+        let st = |used: usize, cap: usize, span_s: i64| buffer::RingStats {
+            frames: 100,
+            bytes_used: used,
+            capacity_bytes: cap,
+            oldest_pts_us: Some(0),
+            newest_pts_us: Some(span_s * 1_000_000),
+            evicted_by_time: 0,
+            evicted_by_space: 5,
+            rejected_not_monotonic: 0,
+            rejected_too_large: 0,
         };
-        let rec = Recorder::start(&cfg, vec![mk(1, 0), mk(2, 500)], None).unwrap();
-        std::thread::sleep(Duration::from_millis(400));
-        let a = rec.inputs[0].ring.newest().unwrap().pts_us;
-        let b = rec.inputs[1].ring.newest().unwrap().pts_us;
-        let diff = a - b;
-        assert!((440_000..560_000).contains(&diff), "offset diff {diff} µs");
+        let w = Duration::from_secs(60);
+        // 40 s fit in 100 MB: 60 s need 150 MB, +15 %.
+        assert_eq!(grow_target(&st(100 << 20, 100 << 20, 40), w, 1 << 30), Some((150.0 * 1.15 * 1048576.0) as usize));
+        assert_eq!(grow_target(&st(100 << 20, 100 << 20, 59), w, 1 << 30), None, "window (nearly) reached");
+        assert_eq!(grow_target(&st(100 << 20, 100 << 20, 40), w, 120 << 20), Some(120 << 20), "capped");
+        assert_eq!(grow_target(&st(100 << 20, 120 << 20, 40), w, 120 << 20), None, "already at the cap");
+    }
+
+    #[test]
+    fn busy_pictures_grow_the_ring_while_recording() {
+        // A size budget far too small for the real pictures: the ring must
+        // grow until it holds the whole window.
+        let cfg = RecorderConfig { window: Duration::from_secs(2), bytes_per_pixel: 0.01, ..Default::default() };
+        let ic = InputConfig { label: String::new(), source: SourceKind::Synthetic { width: 320, height: 180, fps: 50, camera: 1 } };
+        let rec = Recorder::start(&cfg, vec![ic], None).unwrap();
+        std::thread::sleep(Duration::from_millis(4500));
+        let st = rec.inputs[0].ring.stats();
+        assert!(rec.inputs[0].stats.buffer_grown.load(Ordering::Relaxed) >= 1);
+        assert!(st.span() >= Duration::from_millis(1900), "span {:?}", st.span());
     }
 }

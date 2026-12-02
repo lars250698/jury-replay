@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use eframe::egui::{Event, Key};
+use crate::i18n::{tr, trf};
 use playback::Action;
 
 /// Everything the jury can do, from any input device.
@@ -63,14 +64,14 @@ impl Command {
     /// Name in setup mode.
     pub fn title(self) -> String {
         match self {
-            Command::Live => "Live".into(),
-            Command::Back => "Back".into(),
-            Command::PlayPause => "Play / pause".into(),
-            Command::Slow => "Slow motion on/off".into(),
-            Command::StepBack => "Step one frame back".into(),
-            Command::StepForward => "Step one frame forward".into(),
-            Command::Camera(n) => format!("Enlarge camera {}", n + 1),
-            Command::AllCameras => "Show all cameras".into(),
+            Command::Live => tr("Live").into(),
+            Command::Back => tr("Back").into(),
+            Command::PlayPause => tr("Play / pause").into(),
+            Command::Slow => tr("Slow motion on/off").into(),
+            Command::StepBack => tr("Step one frame back").into(),
+            Command::StepForward => tr("Step one frame forward").into(),
+            Command::Camera(n) => trf("Enlarge camera {}", &[&(n + 1)]),
+            Command::AllCameras => tr("Show all cameras").into(),
         }
     }
 
@@ -234,7 +235,7 @@ pub fn key_name(k: Key) -> &'static str {
         Key::ArrowRight => "→",
         Key::ArrowUp => "↑",
         Key::ArrowDown => "↓",
-        Key::Space => "Space",
+        Key::Space => tr("Space"),
         Key::Escape => "Esc",
         Key::Comma => ",",
         Key::Period => ".",
@@ -245,10 +246,10 @@ pub fn key_name(k: Key) -> &'static str {
 /// Like [`key_name`] but readable in the default font (setup mode lists).
 pub fn key_text(k: Key) -> &'static str {
     match k {
-        Key::ArrowLeft => "Left arrow",
-        Key::ArrowRight => "Right arrow",
-        Key::ArrowUp => "Up arrow",
-        Key::ArrowDown => "Down arrow",
+        Key::ArrowLeft => tr("Left arrow"),
+        Key::ArrowRight => tr("Right arrow"),
+        Key::ArrowUp => tr("Up arrow"),
+        Key::ArrowDown => tr("Down arrow"),
         other => key_name(other),
     }
 }

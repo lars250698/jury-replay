@@ -161,7 +161,7 @@ fn main() {
     }
     let inputs: Vec<InputConfig> = sources
         .into_iter()
-        .map(|s| InputConfig { label: format!("{s:?}"), source: s, offset: Duration::ZERO })
+        .map(|s| InputConfig { label: format!("{s:?}"), source: s })
         .collect();
     for i in &inputs {
         println!("input: {}", i.label);

@@ -3,7 +3,7 @@
 //! venue's cameras without the UI.
 //!
 //! Usage: jr-record [SOURCES] [--window 60] [--quality 85] [--seconds 0]
-//!                  [--report 2] [--verify] [--offset-ms 0,0,0,0]
+//!                  [--report 2] [--verify]
 //! SOURCES (default: 4 synthetic 1080p30 cameras):
 //!   --ndi "HOST (Name)"     an NDI source by name (repeat, up to 4)
 //!   --ndi-auto [FILTER]     the first four NDI sources found (names containing FILTER)
@@ -29,7 +29,6 @@ struct Args {
     seconds: f64,
     report: f64,
     verify: bool,
-    offsets_ms: Vec<u64>,
 }
 
 fn usage(msg: &str) -> ! {
@@ -55,7 +54,6 @@ fn parse() -> Args {
         seconds: 0.0,
         report: 2.0,
         verify: false,
-        offsets_ms: vec![],
     };
     let mut it = std::env::args().skip(1).peekable();
     while let Some(k) = it.next() {
@@ -74,12 +72,6 @@ fn parse() -> Args {
             "--seconds" => a.seconds = val("--seconds").parse().unwrap_or_else(|_| usage("bad --seconds")),
             "--report" => a.report = val("--report").parse().unwrap_or_else(|_| usage("bad --report")),
             "--verify" => a.verify = true,
-            "--offset-ms" => {
-                a.offsets_ms = val("--offset-ms")
-                    .split(',')
-                    .map(|s| s.trim().parse().unwrap_or_else(|_| usage("bad --offset-ms")))
-                    .collect()
-            }
             "-h" | "--help" => usage(""),
             _ => usage(&format!("unknown argument {k}")),
         }
@@ -137,20 +129,18 @@ fn main() {
     let cfg = RecorderConfig { window: Duration::from_secs_f64(a.window), jpeg_quality: a.quality, ..Default::default() };
     let inputs: Vec<InputConfig> = sources
         .into_iter()
-        .enumerate()
-        .map(|(i, s)| InputConfig {
+        .map(|s| InputConfig {
             label: match &s {
                 SourceKind::Ndi(n) => n.clone(),
                 SourceKind::Synthetic { camera, .. } => format!("synthetic {camera}"),
             },
             source: s,
-            offset: Duration::from_millis(a.offsets_ms.get(i).copied().unwrap_or(0)),
         })
         .collect();
 
     println!("recording {} input(s), window {:.0} s, JPEG q{}:", inputs.len(), a.window, a.quality);
     for (i, ic) in inputs.iter().enumerate() {
-        println!("  {}: {}{}", i + 1, ic.label, if ic.offset.is_zero() { String::new() } else { format!(" (offset {} ms)", ic.offset.as_millis()) });
+        println!("  {}: {}", i + 1, ic.label);
     }
 
     let mut rec = match Recorder::start(&cfg, inputs, ndi.as_ref()) {
@@ -252,7 +242,7 @@ fn main() {
                 }
             }
         }
-        let rss = recorder::process_rss_bytes().map(|b| format!("{:.0} MB", b as f64 / 1_048_576.0)).unwrap_or_else(|| "n/a".into());
+        let rss = recorder::process_memory_bytes().map(|b| format!("{:.0} MB", b as f64 / 1_048_576.0)).unwrap_or_else(|| "n/a".into());
         print!("             total buffer {:.0}/{:.0} MB, process RSS {}", mb(total_used), mb(total_cap), rss);
         if a.verify {
             print!(", verify {verify_ok} ok / {verify_fail} failed");

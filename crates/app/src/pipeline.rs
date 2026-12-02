@@ -9,6 +9,7 @@ use playback::{Engine, EngineConfig, EngineInput};
 use recorder::{InputConfig, Recorder, RecorderConfig, SourceKind};
 
 use crate::config::{self, Config, SYNTHETIC};
+use crate::i18n::trf;
 
 pub struct Pipeline {
     pub recorder: Recorder,
@@ -31,7 +32,7 @@ impl Pipeline {
                 } else {
                     SourceKind::Ndi(s.source.clone())
                 };
-                InputConfig { label: label(cfg, i), source, offset: Duration::from_millis(s.offset_ms as u64) }
+                InputConfig { label: label(cfg, i), source }
             })
             .collect();
         let rcfg = RecorderConfig { window: cfg.window(), jpeg_quality: cfg.buffer.jpeg_quality, ..Default::default() };
@@ -50,7 +51,18 @@ impl Pipeline {
             EngineConfig { playhead: cfg.playhead(), ..Default::default() },
             Arc::new(move || ctx.request_repaint()),
         );
-        Pipeline { recorder, engine, slots, errors }
+        let mut p = Pipeline { recorder, engine, slots, errors };
+        p.set_delays(cfg);
+        p
+    }
+
+    /// Sync offsets from the config, applied at once (no restart).
+    pub fn set_delays(&mut self, cfg: &Config) {
+        let delays: Vec<Duration> =
+            self.slots.iter().map(|&s| Duration::from_millis(cfg.inputs.get(s).map_or(0, |i| i.offset_ms.max(0) as u64))).collect();
+        if delays != self.engine.delays() {
+            self.engine.set_delays(&delays);
+        }
     }
 
     /// Which running camera (jury-screen index) records config slot `slot`.
@@ -65,10 +77,10 @@ pub fn label(cfg: &Config, i: usize) -> String {
     if !s.label.trim().is_empty() {
         s.label.trim().to_owned()
     } else if s.source == SYNTHETIC {
-        format!("Test camera {}", i + 1)
+        trf("Test camera {}", &[&(i + 1)])
     } else if !s.source.is_empty() {
         config::short_name(&s.source)
     } else {
-        format!("Camera {}", i + 1)
+        trf("Camera {}", &[&(i + 1)])
     }
 }

@@ -7,6 +7,7 @@ use std::time::Duration;
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 use playback::{Action, Mode, View};
 
+use crate::i18n::{num_short, tr, trf};
 use crate::keys::{Command, JuryAction, KeyMap};
 use crate::video;
 
@@ -77,7 +78,7 @@ impl JuryScreen {
                 ui.painter().text(
                     area.center(),
                     Align2::CENTER_CENTER,
-                    "No cameras are set up yet.\nClick Settings (top right) to choose them.",
+                    tr("No cameras are set up yet.\nClick Settings (top right) to choose them."),
                     FontId::proportional(30.0),
                     MUTED,
                 );
@@ -121,9 +122,9 @@ impl JuryScreen {
             painter.add(egui_wgpu::Callback::new_paint_callback(rect, video::TileCallback { tile: idx, frame: upload, dim: 1.0 }));
         }
         let message = match () {
-            _ if v.mode == Mode::Live && !cam.has_signal => Some("No signal"),
-            _ if picture.is_none() && v.mode != Mode::Live => Some("No recording at this time"),
-            _ if picture.is_none() => Some("Waiting for picture"),
+            _ if v.mode == Mode::Live && !cam.has_signal => Some(tr("No signal")),
+            _ if picture.is_none() && v.mode != Mode::Live => Some(tr("No recording at this time")),
+            _ if picture.is_none() => Some(tr("Waiting for picture")),
             _ => None,
         };
         let mode_color = if v.mode == Mode::Live { LIVE_RED } else { REPLAY_AMBER };
@@ -183,16 +184,16 @@ fn status_bar(ui: &mut egui::Ui, v: &View, enlarged: bool, slow_rate: f64, setti
     ui.horizontal(|ui| {
         ui.set_min_height(56.0);
         let (text, fg, bg, dot) = match v.mode {
-            Mode::Live => ("LIVE".to_owned(), Color32::WHITE, LIVE_RED, true),
-            _ => (format!("REPLAY  {}", format_behind(v.behind.unwrap_or_default())), Color32::BLACK, REPLAY_AMBER, false),
+            Mode::Live => (tr("LIVE").to_owned(), Color32::WHITE, LIVE_RED, true),
+            _ => (trf("REPLAY  {}", &[&format_behind(v.behind.unwrap_or_default())]), Color32::BLACK, REPLAY_AMBER, false),
         };
         pill(ui, &text, 34.0, fg, bg, dot);
         if v.mode != Mode::Live {
             ui.add_space(16.0);
             let state = match (v.mode, v.slow) {
-                (Mode::Paused, _) => "Paused".to_owned(),
-                (_, true) => format!("Playing in slow motion ({slow_rate}×)"),
-                _ => "Playing".to_owned(),
+                (Mode::Paused, _) => tr("Paused").to_owned(),
+                (_, true) => trf("Playing in slow motion ({}×)", &[&num_short(slow_rate)]),
+                _ => tr("Playing").to_owned(),
             };
             ui.label(egui::RichText::new(state).size(28.0).color(TEXT));
         }
@@ -200,13 +201,13 @@ fn status_bar(ui: &mut egui::Ui, v: &View, enlarged: bool, slow_rate: f64, setti
             if settings_button {
                 // Quiet on purpose: it's for the person setting up, not
                 // for judging lifts.
-                let b = egui::Button::new(egui::RichText::new("Settings").size(18.0).color(MUTED)).fill(PANEL).min_size(vec2(110.0, 40.0));
+                let b = egui::Button::new(egui::RichText::new(tr("Settings")).size(18.0).color(MUTED)).fill(PANEL).min_size(vec2(110.0, 40.0));
                 if ui.add(b).clicked() {
                     out.push(JuryAction::OpenSettings);
                 }
                 ui.add_space(20.0);
             }
-            let hint = if enlarged { "Click the camera or press Esc to see all cameras" } else { "Click a camera to enlarge it" };
+            let hint = if enlarged { tr("Click the camera or press Esc to see all cameras") } else { tr("Click a camera to enlarge it") };
             ui.label(egui::RichText::new(hint).size(20.0).color(MUTED));
         });
     });
@@ -268,7 +269,7 @@ fn timeline(ui: &mut egui::Ui, v: &View, window: Duration, out: &mut Vec<JuryAct
     let mut s = 0;
     while s <= window.as_secs() {
         let x = ts.x_of(v.now - s as i64 * 1_000_000);
-        let text = if s == 0 { "now".to_owned() } else { format_behind(Duration::from_secs(s)) };
+        let text = if s == 0 { tr("now").to_owned() } else { format_behind(Duration::from_secs(s)) };
         let align = if s == 0 { Align2::RIGHT_TOP } else if s + step > window.as_secs() { Align2::LEFT_TOP } else { Align2::CENTER_TOP };
         painter.line_segment([pos2(x, track.bottom()), pos2(x, track.bottom() + 5.0)], Stroke::new(1.0, MUTED));
         painter.text(pos2(x, track.bottom() + 7.0), align, text, FontId::proportional(16.0), MUTED);
@@ -307,16 +308,16 @@ enum Icon {
 fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, keymap: &KeyMap, out: &mut Vec<JuryAction>) {
     let live = v.mode == Mode::Live;
     let playing = v.mode == Mode::Playing;
-    let back = format!("Back {} s", back_step.as_secs_f64());
-    let slow = format!("Slow motion {slow_rate}×");
+    let back = trf("Back {} s", &[&num_short(back_step.as_secs_f64())]);
+    let slow = trf("Slow motion {}×", &[&num_short(slow_rate)]);
     let specs: [(Command, Icon, &str, Color32, bool); 4] = [
         // (command, icon, label, accent, highlighted)
-        (Command::Live, Icon::Live, "Live", LIVE_RED, live),
+        (Command::Live, Icon::Live, tr("Live"), LIVE_RED, live),
         (Command::Back, Icon::Back, &back, TEXT, false),
         (
             Command::PlayPause,
             if live || playing { Icon::Pause } else { Icon::Play },
-            if live || playing { "Pause" } else { "Play" },
+            if live || playing { tr("Pause") } else { tr("Play") },
             TEXT,
             false,
         ),

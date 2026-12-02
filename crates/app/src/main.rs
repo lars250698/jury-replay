@@ -21,8 +21,10 @@
 
 mod config;
 mod diag;
+mod i18n;
 mod jury;
 mod keys;
+mod log;
 mod pipeline;
 mod setup;
 mod video;
@@ -39,8 +41,7 @@ use playback::Mode;
 use setup::Setup;
 
 const SYNTH_LABELS: [&str; 4] = ["Front", "Side left", "Side right", "Overhead"];
-/// A live tile shows "No signal" when its source has sent nothing for this long.
-const NO_SIGNAL_AFTER: Duration = Duration::from_secs(1);
+use diag::NO_SIGNAL_AFTER;
 
 struct Options {
     config_path: PathBuf,
@@ -71,6 +72,12 @@ struct ReplayApp {
     fullscreen: bool,
     dev: bool,
     notice: Option<String>,
+    /// The quit confirmation is showing.
+    confirm_quit: bool,
+    /// Quit was confirmed: let the next close request through.
+    quit_ok: bool,
+    /// Keeps the display and the computer awake while the app runs.
+    _awake: Option<keepawake::KeepAwake>,
 }
 
 impl ReplayApp {
@@ -81,9 +88,26 @@ impl ReplayApp {
         let (keymap, warnings) = KeyMap::from_config(&opts.config.keys);
         let mut notice = opts.notice;
         if !warnings.is_empty() {
-            notice = Some(format!("Config [keys]: {}", warnings.join("; ")));
+            notice = Some(i18n::trf("Settings file [keys]: {}", &[&warnings.join("; ")]));
         }
         let pipeline = Pipeline::start(&opts.config, opts.ndi.as_ref(), &cc.egui_ctx);
+        log_recording(&opts.config, &pipeline);
+        // A meet runs for hours without anyone touching the computer: the
+        // display mustn't go dark and the machine mustn't sleep.
+        let awake = keepawake::Builder::default()
+            .display(true)
+            .idle(true)
+            .reason("Jury Replay is recording")
+            .app_name("Jury Replay")
+            .app_reverse_domain("dev.juryreplay.app")
+            .create();
+        let awake = match awake {
+            Ok(a) => Some(a),
+            Err(e) => {
+                log::warn(format!("couldn't keep the display awake: {e}"));
+                None
+            }
+        };
         // Keep "No signal" and the timeline current even when no frames arrive.
         let ctx = cc.egui_ctx.clone();
         std::thread::spawn(move || {
@@ -112,6 +136,9 @@ impl ReplayApp {
             last_input: Instant::now(),
             dev: opts.dev,
             notice,
+            confirm_quit: false,
+            quit_ok: false,
+            _awake: awake,
         })
     }
 
@@ -128,6 +155,7 @@ impl ReplayApp {
             }
             JuryAction::OpenSettings => {
                 if self.setup.ask_to_open(&self.config) {
+                    log::info("settings opened");
                     self.setup.open_now(&self.config, &self.keymap, self.ndi.as_ref());
                 }
             }
@@ -136,7 +164,12 @@ impl ReplayApp {
 
     /// Settings that apply without restarting recording.
     fn apply_live(&mut self, ctx: &egui::Context, new: Config, keymap: &KeyMap) {
+        if new.display.language != self.config.display.language {
+            i18n::set(i18n::resolve(&new.display.language));
+            log::info(format!("language: {}", new.display.language));
+        }
         self.pipeline.engine.set_config(new.playhead());
+        self.pipeline.set_delays(&new);
         if *keymap != self.keymap {
             self.keymap = keymap.clone();
         }
@@ -151,18 +184,54 @@ impl ReplayApp {
     fn restart_recording(&mut self, ctx: &egui::Context, new: Config) {
         self.pipeline.recorder.stop();
         self.pipeline = Pipeline::start(&new, self.ndi.as_ref(), ctx);
+        log::info("recording restarted with new settings (buffer cleared)");
+        log_recording(&new, &self.pipeline);
+        self.health.reset();
         self.screen = JuryScreen::new(self.pipeline.slots.len());
         self.enlarged = None;
         self.running = new.clone();
         self.config = new;
     }
 
+    /// Closing the window (Cmd+Q, Alt+F4, the close button) asks first:
+    /// quitting ends recording and loses the footage.
+    fn watch_quit(&mut self, ctx: &egui::Context) {
+        // Without the default macOS menu (see main), Cmd+Q arrives as a key.
+        let cmd_q = cfg!(target_os = "macos") && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Q));
+        if (cmd_q || ctx.input(|i| i.viewport().close_requested())) && !self.quit_ok {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if !self.confirm_quit {
+                log::info("quit requested, asking for confirmation");
+            }
+            self.confirm_quit = true;
+        }
+        if self.confirm_quit {
+            match quit_dialog(ctx) {
+                Some(true) => {
+                    self.quit_ok = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                Some(false) => {
+                    log::info("quit cancelled");
+                    self.confirm_quit = false;
+                }
+                None => {}
+            }
+        }
+    }
+
     fn save(&mut self) {
         let mut c = self.config.clone();
         c.keys = self.keymap.to_config();
         match config::save(&self.config_path, &c) {
-            Ok(()) => self.notice = None,
-            Err(e) => self.notice = Some(format!("Couldn't save the settings: {e}")),
+            Ok(()) => {
+                log::info(format!("settings saved to {}", self.config_path.display()));
+                self.notice = None;
+            }
+            Err(e) => {
+                log::error(format!("couldn't save the settings: {e}"));
+                self.notice = Some(i18n::trf("Couldn't save the settings: {}", &[&e]));
+            }
         }
     }
 }
@@ -170,11 +239,13 @@ impl ReplayApp {
 impl eframe::App for ReplayApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.watch_quit(&ctx);
         if self.setup.pin_step(&ctx, &self.config) {
+            log::info("settings opened (PIN)");
             self.setup.open_now(&self.config, &self.keymap, self.ndi.as_ref());
         }
         // While settings or the PIN prompt are open, keys belong to them.
-        if !self.setup.busy() {
+        if !self.setup.busy() && !self.confirm_quit {
             // Nothing keeps keyboard focus in jury mode, so Space/Enter never
             // "press" a clicked button a second time: keys go only through
             // the key map.
@@ -195,7 +266,9 @@ impl eframe::App for ReplayApp {
         {
             self.pipeline.engine.act(playback::Action::Live);
         }
-        self.health.update(&self.pipeline.recorder, &self.pipeline.engine);
+        let names: Vec<String> =
+            self.pipeline.slots.iter().enumerate().map(|(i, &slot)| format!("Camera {} ({})", i + 1, pipeline::label(&self.config, slot))).collect();
+        self.health.update(&self.pipeline.recorder, &self.pipeline.engine, &names);
 
         if self.setup.open {
             let cx = setup::Context {
@@ -254,7 +327,76 @@ impl eframe::App for ReplayApp {
     }
 
     fn on_exit(&mut self) {
+        log::info(self.health.status_line());
+        log::info("quit");
         self.pipeline.recorder.stop();
+    }
+}
+
+/// Asks whether to really quit. Some(true) = quit, Some(false) = keep
+/// running, None = still asking.
+fn quit_dialog(ctx: &egui::Context) -> Option<bool> {
+    use egui::{Color32, RichText};
+    let mut result = None;
+    let frame = egui::Frame::new()
+        .fill(Color32::from_rgb(30, 30, 34))
+        .stroke(egui::Stroke::new(1.0, Color32::from_gray(64)))
+        .corner_radius(14)
+        .inner_margin(28);
+    let modal = egui::Modal::new(egui::Id::unique("quit"))
+        .frame(frame)
+        .backdrop_color(Color32::from_black_alpha(170))
+        .show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(i18n::tr("Quit Jury Replay?")).size(26.0).strong().color(Color32::from_gray(235)));
+                ui.add_space(6.0);
+                ui.label(RichText::new(i18n::tr("Recording stops and the recorded footage is lost.")).size(16.0).color(Color32::from_gray(150)));
+                ui.add_space(22.0);
+                let button = |text: &str, fill: Color32| {
+                    egui::Button::new(RichText::new(text).size(17.0).color(Color32::WHITE)).fill(fill).corner_radius(8).min_size(egui::vec2(150.0, 42.0))
+                };
+                ui.horizontal(|ui| {
+                    let w = 150.0 * 2.0 + ui.spacing().item_spacing.x;
+                    ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+                    // The safe choice is the prominent one.
+                    if ui.add(button(i18n::tr("Keep running"), Color32::from_rgb(52, 110, 210))).clicked() {
+                        result = Some(false);
+                    }
+                    if ui.add(button(i18n::tr("Quit"), Color32::from_rgb(170, 50, 50))).clicked() {
+                        result = Some(true);
+                    }
+                });
+            });
+        });
+    if result.is_none() && modal.should_close() {
+        result = Some(false);
+    }
+    result
+}
+
+/// What recording runs with, for the log.
+fn log_recording(cfg: &Config, p: &Pipeline) {
+    log::info(format!("buffer {:.0} s, JPEG quality {}", cfg.buffer.seconds, cfg.buffer.jpeg_quality));
+    for (i, slot) in cfg.inputs.iter().enumerate() {
+        if slot.source.is_empty() || !slot.enabled {
+            continue;
+        }
+        let state = match (&p.errors[i], p.camera_of(i)) {
+            (Some(e), _) => format!("FAILED: {e}"),
+            (None, Some(cam)) => format!("camera {}", cam + 1),
+            (None, None) => "not running".into(),
+        };
+        log::info(format!(
+            "slot {}: {} = \"{}\", offset {} ms: {state}",
+            i + 1,
+            if slot.source == SYNTHETIC { "test camera".to_owned() } else { format!("NDI {}", slot.source) },
+            pipeline::label(cfg, i),
+            slot.offset_ms
+        ));
+    }
+    if p.slots.is_empty() {
+        log::warn("no cameras are recording");
     }
 }
 
@@ -302,15 +444,21 @@ fn configure() -> Result<Options, String> {
         }
     }
 
-    let (mut config, mut notice) = match config::load(&config_path) {
+    let loaded = config::load(&config_path);
+    // The language first: the notices below are shown in it.
+    let cfg_lang = match &loaded {
+        Loaded::Ok(c) | Loaded::Missing(c) | Loaded::Broken(c, _) => c.display.language.clone(),
+    };
+    i18n::set(i18n::resolve(&cfg_lang));
+    let (mut config, mut notice) = match loaded {
         Loaded::Ok(c) => (c, None),
         Loaded::Missing(c) => {
             open_setup = true;
-            (c, Some("First start: choose the cameras, then press Done.".to_owned()))
+            (c, Some(i18n::tr("First start: choose the cameras, then press Done.").to_owned()))
         }
         Loaded::Broken(c, e) => {
             open_setup = true;
-            (c, Some(format!("The settings file couldn't be read, so defaults are used: {e}")))
+            (c, Some(i18n::trf("The settings file couldn't be read, so defaults are used: {}", &[&e])))
         }
     };
 
@@ -350,7 +498,7 @@ fn configure() -> Result<Options, String> {
         config.inputs = inputs;
         config.normalize();
         if notice.is_none() {
-            notice = Some("Inputs come from the command line for this run. Leaving setup saves them.".to_owned());
+            notice = Some(i18n::tr("Inputs come from the command line for this run. Leaving the settings saves them.").to_owned());
         }
         // A command-line run with a fresh config shouldn't stop at setup.
         open_setup = open_setup && std::env::args().any(|a| a == "--setup");
@@ -359,6 +507,7 @@ fn configure() -> Result<Options, String> {
 }
 
 fn main() -> eframe::Result {
+    log::install_panic_hook();
     let opts = match configure() {
         Ok(c) => c,
         Err(e) => {
@@ -366,6 +515,19 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         }
     };
+    let log_dir = opts.config_path.parent().map(|d| d.join("logs")).unwrap_or_else(|| PathBuf::from("logs"));
+    match log::init(&log_dir) {
+        Ok(p) => log::info(format!("Jury Replay {} started ({} {}), log {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH, p.display())),
+        Err(e) => log::warn(format!("Jury Replay {} started without a log file: {e}", env!("CARGO_PKG_VERSION"))),
+    }
+    log::info(format!("config {}", opts.config_path.display()));
+    match &opts.ndi_info {
+        Ok(v) => log::info(format!("NDI {v}")),
+        Err(e) => log::warn(format!("NDI not available: {e}")),
+    }
+    if let Some(n) = &opts.notice {
+        log::info(format!("notice: {n}"));
+    }
     let fullscreen = opts.config.display.fullscreen && !opts.windowed;
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Jury Replay")
@@ -375,7 +537,19 @@ fn main() -> eframe::Result {
     if fullscreen && opts.config.display.monitor > 0 {
         viewport = viewport.with_monitor(opts.config.display.monitor - 1);
     }
-    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    let options = eframe::NativeOptions {
+        viewport,
+        // No default macOS menu: its Quit (Cmd+Q) and Hide (Cmd+H) would end
+        // or hide the app without asking. Cmd+Q is handled as a key instead.
+        event_loop_builder: Some(Box::new(|_builder| {
+            #[cfg(target_os = "macos")]
+            {
+                use winit::platform::macos::EventLoopBuilderExtMacOS;
+                _builder.with_default_menu(false);
+            }
+        })),
+        ..Default::default()
+    };
     eframe::run_native(
         "jury-replay",
         options,

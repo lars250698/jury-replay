@@ -243,3 +243,83 @@ fn oldest_moment_has_a_frame_on_every_camera_that_started_together() {
     let v = wait(&mut e, T0, "first three cameras", |v| v.tiles[..3].iter().all(|p| p.is_some()));
     assert!(v.tiles[3].is_none(), "the late camera has nothing yet, and doesn't hold the others back");
 }
+
+fn jpeg_sized(w: usize, h: usize) -> Vec<u8> {
+    let uyvy: Vec<u8> = (0..w * h * 2).map(|i| (i * 7 % 200 + 16) as u8).collect();
+    let mut out = Vec::new();
+    Encoder::new(80, Subsampling::S420)
+        .unwrap()
+        .encode_uyvy(&UyvyFrame { width: w, height: h, stride: w * 2, data: &uyvy }, &mut out)
+        .unwrap();
+    out
+}
+
+#[test]
+fn resolution_change_mid_stream_plays_back_and_goes_live() {
+    // 2 s at 64×32, then the source switches to 128×64 (vMix output changed).
+    let r = Arc::new(Ring::with_capacity(Duration::from_secs(600), 64 << 20));
+    let (small, big) = (jpeg_sized(64, 32), jpeg_sized(128, 64));
+    let mut t = T0;
+    while t < T0 + 4000 * MS {
+        let (w, h, j) = if t < T0 + 2000 * MS { (64, 32, &small) } else { (128, 64, &big) };
+        r.push(t, w, h, None, j).unwrap();
+        t += 40 * MS;
+    }
+    let inp = input(r);
+    let live = inp.live.clone();
+    let mut e = engine(vec![inp]);
+    let now = T0 + 4000 * MS;
+    let width = |v: &View| v.tiles[0].as_ref().map(|p| (p.image.width, p.pts_us));
+    // Before the switch, after it, and back again.
+    for (pos, small_side) in [(T0 + 1000 * MS, true), (T0 + 3000 * MS, false), (T0 + 1960 * MS, true), (T0 + 2000 * MS, false)] {
+        e.act_at(Action::Seek(pos), now);
+        let v = wait(&mut e, now, "picture at the seek position", |v| width(v).is_some_and(|(_, p)| p == pos));
+        let (w, _) = width(&v).unwrap();
+        let full = if small_side { 64 } else { 128 };
+        assert!(w == full || w == full / 2, "at {pos}: width {w}, expected {full} (or half)");
+    }
+    // Live follows a size change of the raw frames too.
+    e.act_at(Action::Live, now);
+    for (i, (w, h)) in [(64usize, 32usize), (128, 64)].into_iter().enumerate() {
+        let pts = now + (i as i64 + 1) * 40 * MS;
+        *live.lock() = Some(Arc::new(LiveFrame { pts_us: pts, width: w, height: h, uyvy: vec![128; w * h * 2], fps: 25.0, sender_ts: None }));
+        let v = wait(&mut e, pts, "live picture of the new size", |v| v.tiles[0].as_ref().is_some_and(|p| p.pts_us == pts));
+        let got = v.tiles[0].as_ref().unwrap().image.width;
+        assert!(got == w || got == w / 2, "live width {got} for a {w} wide frame");
+    }
+}
+
+#[test]
+fn sync_offset_delays_a_camera_live_and_in_replay() {
+    // Two cameras with identical timing; camera 2 is delayed by 500 ms.
+    let (a, b) = (ring(T0, 20 * MS, T0 + 4000 * MS), ring(T0, 20 * MS, T0 + 4000 * MS));
+    let (ia, ib) = (input(a.clone()), input(b.clone()));
+    let newest_live = T0 + 3990 * MS;
+    *ia.live.lock() = Some(live_frame(newest_live));
+    *ib.live.lock() = Some(live_frame(newest_live));
+    let mut e = engine(vec![ia, ib]);
+    e.set_delays(&[Duration::ZERO, Duration::from_millis(500)]);
+    let now = T0 + 4000 * MS;
+
+    // Live: camera 1 shows its live picture, camera 2 the frame from 500 ms ago.
+    let want = b.meta_at(now - 500 * MS).unwrap().seq;
+    let v = wait(&mut e, now, "delayed live picture", |v| {
+        v.tiles[0].as_ref().is_some_and(|p| p.seq.is_none()) && v.tiles[1].as_ref().is_some_and(|p| p.seq == Some(want))
+    });
+    assert_eq!(v.mode, Mode::Live);
+    assert_eq!(v.tiles[0].as_ref().unwrap().pts_us, newest_live);
+
+    // Replay: at any moment camera 2 shows what it recorded 500 ms earlier.
+    let pos = T0 + 2000 * MS;
+    e.act_at(Action::Seek(pos), now);
+    let (wa, wb) = (a.meta_at(pos).unwrap().seq, b.meta_at(pos - 500 * MS).unwrap().seq);
+    wait(&mut e, now, "both cameras at the playhead", |v| {
+        v.tiles[0].as_ref().is_some_and(|p| p.seq == Some(wa)) && v.tiles[1].as_ref().is_some_and(|p| p.seq == Some(wb))
+    });
+
+    // The oldest moment leaves room for the delay; changing it applies at once.
+    assert_eq!(e.bounds().oldest, Some(T0 + 500 * MS));
+    e.set_delays(&[]);
+    assert_eq!(e.bounds().oldest, Some(T0));
+    wait(&mut e, now, "no delay any more", |v| v.tiles[1].as_ref().is_some_and(|p| p.seq == Some(wa)));
+}

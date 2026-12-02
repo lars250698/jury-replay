@@ -48,6 +48,8 @@ pub(crate) struct Shared {
     wake: Condvar,
     pub(crate) cache: Mutex<Cache>,
     pub(crate) live_picture: Mutex<Option<Arc<Picture>>>,
+    /// Times the worker restarted after a panic.
+    pub(crate) restarts: std::sync::atomic::AtomicU64,
 }
 
 impl Shared {
@@ -56,6 +58,7 @@ impl Shared {
             state: Mutex::new(State { generation: 0, work: Work::Live, scale: Scale::Half, stop: false }),
             wake: Condvar::new(),
             cache: Mutex::new(Cache::new(cache_bytes)),
+            restarts: Default::default(),
             live_picture: Mutex::new(None),
         }
     }
@@ -69,6 +72,10 @@ impl Shared {
             s.generation += 1;
             self.wake.notify_one();
         }
+    }
+
+    pub(crate) fn stopping(&self) -> bool {
+        self.state.lock().stop
     }
 
     pub(crate) fn stop(&self) {
