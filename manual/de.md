@@ -1,0 +1,194 @@
+# Jury Replay — Bedienungsanleitung
+
+*English version: [en.md](en.md)*
+
+Jury Replay nimmt bis zu vier Kamerabilder aus vMix (über NDI) auf und lässt
+die Jury einen Versuch noch einmal ansehen: anhalten, zurückspringen,
+Zeitlupe, Bild für Bild, eine Kamera vergrößern. Die Aufnahme läuft dabei
+immer weiter.
+
+Die Anleitung hat zwei Teile:
+
+- **[Für die Jury](#für-die-jury)**: einen Versuch noch einmal ansehen. Eine Seite.
+- **[Für die Betreuung](#für-die-betreuung)**: das Programm vor dem Wettkampf einrichten.
+
+---
+
+## Für die Jury
+
+### Der Bildschirm
+
+- **Oben links:** **LIVE** (rot), wenn die Kameras das aktuelle Geschehen
+  zeigen. **WIEDERHOLUNG −0:07** (gelb), wenn zurückgeschaut wird; die Zeit
+  sagt, wie weit hinter Live das Bild ist. Daneben: *Angehalten*,
+  *Wiedergabe* oder *Wiedergabe in Zeitlupe*.
+- **Mitte:** die Kameras, alle vier im 2×2-Raster oder eine vergrößert.
+- **Unter den Kameras:** die Zeitleiste. Rechts ist *jetzt*, links die
+  älteste Aufnahme, die noch da ist (standardmäßig eine Minute).
+- **Unten:** vier große Knöpfe. Die kleine Beschriftung darunter ist die
+  zugehörige Taste.
+
+### Die vier Knöpfe
+
+| Knopf | Taste | Was er tut |
+|---|---|---|
+| **Live** | Enter | Zurück zum Live-Bild. |
+| **5 s zurück** | ← oder J | Hält an und springt 5 Sekunden zurück. Nochmal drücken, um weiter zurückzugehen. |
+| **Pause / Abspielen** | Leertaste | Hält an oder spielt ab der aktuellen Stelle weiter. |
+| **Zeitlupe 0,5×** | S | Schaltet die Zeitlupe ein oder aus. Bleibt an, bis sie wieder ausgeschaltet wird. |
+
+Alle Kameras zeigen immer denselben Moment, auch in Zeitlupe und beim
+Spulen.
+
+### Einen Versuch noch einmal ansehen — der übliche Ablauf
+
+1. **Zurück** drücken (ein- oder zweimal), bis der Versuch beginnt.
+2. Bei Bedarf **Zeitlupe**, dann **Abspielen**.
+3. Eine Kamera anklicken, um sie groß zu sehen (oder 1–4 drücken). Nochmal
+   anklicken oder Esc drücken für alle Kameras.
+4. Zum Schluss **Live** drücken.
+
+Holt die Wiedergabe die Gegenwart ein, wechselt sie von selbst zu **Live**.
+
+### Weitere Bedienung
+
+| Was | Wie |
+|---|---|
+| Zu einem beliebigen Moment springen | Auf die Zeitleiste klicken oder darauf ziehen. |
+| Ein Bild zurück / vor | , (Komma) und . (Punkt). Hält vorher an. Ist eine Kamera vergrößert, folgen die Schritte deren Bildern. |
+| Kamera 1–4 vergrößern | Kamera anklicken oder Tasten 1, 2, 3, 4. |
+| Wieder alle Kameras | Vergrößerte Kamera anklicken, oder 0 oder Esc. |
+
+### Was auf einer Kamera stehen kann
+
+| Meldung | Bedeutung |
+|---|---|
+| **Kein Signal** | Diese Kamera sendet gerade nicht (das letzte Bild bleibt stehen). Die anderen laufen weiter. Sie verbindet sich von selbst wieder. |
+| **Keine Aufnahme zu diesem Zeitpunkt** | Diese Kamera hat zu dem angesehenen Zeitpunkt nicht aufgenommen. |
+| **Warte auf Bild** | Die Kamera ist gerade erst gestartet. |
+
+### Einstellungen und Beenden
+
+- Der Knopf **Einstellungen** (oben rechts) ist für die Betreuung. Er kann
+  nach einer PIN fragen.
+- Beim Schließen des Fensters kommt zuerst **„Jury Replay beenden?“**, denn
+  beim Beenden gehen die Aufnahmen verloren. **Weiterlaufen lassen** ist die
+  sichere Antwort.
+
+---
+
+## Für die Betreuung
+
+### Starten
+
+Jury Replay auf dem Computer starten, der den Jury-Bildschirm zeigt. Es
+öffnet sich im Vollbild. Beim allerersten Start öffnen sich die
+Einstellungen von selbst: Kameras auswählen, dann auf **Fertig** klicken.
+
+Solange Jury Replay läuft, bleibt der Bildschirm an und der Computer geht
+nicht in den Ruhezustand.
+
+### Einstellungen öffnen
+
+Oben rechts auf **Einstellungen** klicken. Ist eine PIN gesetzt, diese
+eingeben und auf **Öffnen** klicken (oder Enter). Nach einer falschen PIN
+gibt es nur eine kurze Pause, dann geht es weiter.
+
+Die Einstellungen öffnen sich rechts; die Jury-Ansicht links bleibt
+bedienbar. Änderungen werden mit **Fertig** gespeichert.
+
+### Eingänge
+
+Ein Block pro Kameraplatz (1–4):
+
+- **Aktiv:** ob der Platz benutzt wird.
+- **Quelle:** eine NDI-Quelle aus dem Netzwerk (die Liste aktualisiert sich
+  selbst), *Testkamera (erzeugt)* zum Ausprobieren ohne vMix, oder *Keine*.
+  Eine gespeicherte Quelle, die gerade nicht im Netzwerk ist, ist mit
+  *(nicht im Netzwerk)* markiert; Jury Replay verbindet sich, sobald sie
+  auftaucht.
+- **Bezeichnung:** der Name auf dem Kamerabild (zum Beispiel „Front“,
+  „Seite links“).
+- **Versatz:** zeigt diese Kamera um die eingestellte Zeit später
+  (0–5000 ms), live und in der Wiederholung, damit alle Kameras denselben
+  Moment zeigen. Nur nötig, wenn eine Kamera den anderen sichtbar
+  vorausläuft. Wirkt sofort, ohne die Aufnahme neu zu starten.
+- Die grüne Zeile darunter zeigt, was der Platz gerade aufnimmt.
+
+Geänderte Quellen (und Puffer-Einstellungen, siehe unten) gelten erst,
+wenn sie übernommen werden. **Übernehmen
+startet die Aufnahme neu und leert den Puffer** — also vor dem Durchgang
+erledigen, nicht während eines Versuchs. Solange solche Änderungen
+ausstehen, bietet eine Leiste unten in den Einstellungen **Jetzt
+übernehmen** oder **Änderungen verwerfen** an; bei **Fertig** wird noch
+einmal gefragt.
+
+### Puffer
+
+- **Pufferlänge:** wie weit die Jury zurückgehen kann (10 bis 600 s,
+  Standard 60 s).
+- **JPEG-Qualität:** Bildqualität der Aufnahme (50–95). 85 ist der
+  getestete Standardwert; höher braucht mehr Speicher.
+- **Speicherbedarf (geschätzt):** wie viel Arbeitsspeicher der Puffer
+  braucht, pro Kamera und insgesamt, verglichen mit dem Speicher dieses
+  Computers. Rot heißt: zu viel. Dann einen kürzeren Puffer oder eine
+  geringere Qualität wählen.
+
+Auch diese Änderungen starten beim Übernehmen die Aufnahme neu.
+
+### Bedienung
+
+- **Zurück springt:** wie viele Sekunden **Zurück** springt (1–30 s,
+  Standard 5 s).
+- **Zeitlupen-Tempo:** 0,25×, 0,5× oder 0,75×.
+- **Am Live-Ende:** zu Live wechseln, wenn die Wiedergabe aufholt
+  (standardmäßig an).
+- **Ohne Bedienung:** nach einer Zeit ohne Eingabe zu Live wechseln
+  (standardmäßig aus).
+- **Tasten:** eine Taste anklicken, um sie zu entfernen; auf **Taste
+  hinzufügen** klicken und die neue Taste drücken, um eine hinzuzufügen.
+  Eine Taste kann nur eine Sache auslösen; war sie schon vergeben, steht
+  dort, was sich geändert hat. **Alle Tasten zurücksetzen** stellt die
+  Tabelle aus dem Jury-Teil oben wieder her. Maus und Bildschirmknöpfe
+  funktionieren immer.
+
+Diese Einstellungen wirken sofort, ohne die Aufnahme neu zu starten.
+
+### Anzeige
+
+- **Sprache:** *Automatisch* (folgt der Systemsprache: Deutsch auf einem
+  deutschen System, sonst Englisch), *English* oder *Deutsch*. Wirkt sofort.
+- **Vollbild:** wirkt sofort.
+- **Monitor:** auf welchem Bildschirm das Programm beim nächsten Start
+  aufgeht (0 = wo das Fenster aufgeht; 1, 2 … in der Reihenfolge des
+  Systems).
+- **PIN für Einstellungen:** leer lassen für keine PIN. Sie hält Neugierige
+  von den Einstellungen fern; ein Sicherheitsmerkmal ist sie nicht.
+
+### Diagnose
+
+Zum Prüfen und zur Fehlersuche: NDI-Version, Speicher- und CPU-Last,
+Bildschirmrate, wo Einstellungsdatei und Protokolldatei liegen, und pro
+Kamera Bildrate, verworfene Bilder, Pufferfüllung, Signalverluste und
+Neustarts. **Protokollordner zeigen** öffnet den Ordner mit den
+Protokolldateien.
+
+### Wenn etwas nicht stimmt
+
+| Problem | Was tun |
+|---|---|
+| Eine Kamera zeigt **Kein Signal** | Prüfen, ob vMix diesen Ausgang über NDI sendet, und das Netzwerkkabel prüfen. Jury Replay verbindet sich von selbst wieder, sobald das Signal zurück ist. |
+| Eine Quelle ist *(nicht im Netzwerk)* | Wie oben. Der Name muss zu dem passen, was vMix sendet. |
+| Eine Kamera läuft den anderen etwas voraus | Eingänge → **Versatz** bei dieser Kamera erhöhen, bis sie zu den anderen passt. |
+| Der Puffer enthält weniger als seine Länge | Diagnose zeigt „enthält X von Y s“. Direkt nach dem Start füllt er sich noch. Sonst vergrößert er sich von selbst. |
+| Etwas anderes | Diagnose → **Protokollordner zeigen** und die neueste Protokolldatei schicken. Darin steht jeder Signalverlust, jede Formatänderung und jeder Fehler mit Uhrzeit. Das Protokoll ist auf Englisch. |
+
+### Wo was liegt
+
+| Was | macOS | Windows |
+|---|---|---|
+| Einstellungen | `~/Library/Application Support/jury-replay/config.toml` | `%APPDATA%\jury-replay\config.toml` |
+| Protokolle (die letzten 20 Starts) | `…/jury-replay/logs/` | `…\jury-replay\logs\` |
+
+Die Aufnahme selbst liegt nur im Arbeitsspeicher; auf die Festplatte wird
+nichts geschrieben.

@@ -1,0 +1,182 @@
+# Jury Replay — User manual
+
+*Deutsche Fassung: [de.md](de.md)*
+
+Jury Replay records up to four camera feeds from vMix (over NDI) and lets
+the jury look back at a lift: pause, jump back, slow motion, step frame by
+frame, enlarge one camera. Recording never stops while the jury watches.
+
+This manual has two parts:
+
+- **[For the jury](#for-the-jury)**: watching a lift again. One page.
+- **[For the operator](#for-the-operator)**: setting the program up before the meet.
+
+---
+
+## For the jury
+
+### The screen
+
+- **Top left:** **LIVE** (red) when you see the cameras as they are now.
+  **REPLAY −0:07** (amber) when you look back; the time says how far behind
+  live you are. Next to it: *Paused*, *Playing* or *Playing in slow motion*.
+- **Middle:** the cameras, all four in a 2×2 grid, or one enlarged.
+- **Below the cameras:** the timeline. The right end is *now*, the left end
+  is the oldest footage that is kept (by default one minute).
+- **Bottom:** four large buttons. The small label under each one is its key.
+
+### The four buttons
+
+| Button | Key | What it does |
+|---|---|---|
+| **Live** | Enter | Back to the live picture. |
+| **Back 5 s** | ← or J | Pauses and jumps 5 seconds back. Press again to go further back. |
+| **Pause / Play** | Space | Pauses, or plays on from where you are. |
+| **Slow motion 0.5×** | S | Switches slow motion on or off. Stays on until you switch it off. |
+
+Every camera always shows the same moment, also in slow motion and while
+scrubbing.
+
+### Looking at a lift again — the usual way
+
+1. Press **Back** (once or twice) to get to the start of the lift.
+2. Press **Slow motion** if you want, then **Play**.
+3. Click a camera to see it large (or press 1–4). Click it again or press
+   Esc to see all cameras.
+4. Press **Live** when you're done.
+
+When playback catches up with the present, it goes back to **Live** by
+itself.
+
+### More controls
+
+| What | How |
+|---|---|
+| Jump to any moment | Click or drag on the timeline. |
+| One frame back / forward | , (comma) and . (period). Pauses first. With one camera enlarged, the steps follow that camera's frames. |
+| Enlarge camera 1–4 | Click the camera, or keys 1, 2, 3, 4. |
+| All cameras again | Click the enlarged camera, or 0 or Esc. |
+
+### What the cameras may show
+
+| Message | Meaning |
+|---|---|
+| **No signal** | That camera isn't sending right now (the last picture stays visible). The other cameras carry on. It reconnects by itself. |
+| **No recording at this time** | That camera wasn't recording at the moment you're looking at. |
+| **Waiting for picture** | The camera has just started. |
+
+### Settings and quitting
+
+- The **Settings** button (top right) is for the operator. It may ask for a
+  PIN.
+- Closing the window asks **"Quit Jury Replay?"** first, because quitting
+  loses the recorded footage. **Keep running** is the safe answer.
+
+---
+
+## For the operator
+
+### Starting
+
+Start Jury Replay on the computer that shows the jury screen. It opens in
+full screen. On the very first start the settings open by themselves:
+choose the cameras, then press **Done**.
+
+The display stays on and the computer doesn't sleep while Jury Replay runs.
+
+### Opening the settings
+
+Click **Settings** at the top right of the jury screen. If a PIN is set,
+enter it and press **Open** (or Enter). A wrong PIN just means a short
+pause before you can try again.
+
+The settings panel opens on the right; the jury screen stays usable on the
+left. Changes are saved when you press **Done**.
+
+### Inputs
+
+One block per camera slot (1–4):
+
+- **Enabled:** whether the slot is used.
+- **Source:** an NDI source from the network (the list updates by itself),
+  *Test camera (generated)* for trying things without vMix, or *None*.
+  A source that is saved but not on the network right now is marked
+  *(not on the network)*; Jury Replay connects as soon as it appears.
+- **Label:** the name shown on the camera (for example "Front", "Side left").
+- **Sync offset:** shows this camera later by the given time (0–5000 ms),
+  live and in replay, so all cameras show the same moment. Only needed if
+  one camera is visibly ahead of the others. Takes effect at once, without
+  restarting recording.
+- The green line below says what the slot is recording right now.
+
+Changes to sources (and to the buffer, below) take effect when you apply
+them. **Applying restarts
+recording and clears the buffer** — so do it before the session, not
+during a lift. While such changes are waiting, a bar at the bottom of the
+panel offers **Apply now** or **Undo these changes**; on **Done** it asks
+again.
+
+### Buffer
+
+- **Buffer length:** how far back the jury can go (10 to 600 s, default
+  60 s).
+- **JPEG quality:** picture quality of the recording (50–95). 85 is the
+  tested default; higher uses more memory.
+- **Memory estimate:** how much RAM the buffer will take, per camera and in
+  total, compared with the memory of this computer. Red means it's too much:
+  choose a shorter buffer or a lower quality.
+
+Changes here also restart recording when applied.
+
+### Controls
+
+- **Back jumps:** how many seconds **Back** goes (1–30 s, default 5 s).
+- **Slow motion speed:** 0.25×, 0.5× or 0.75×.
+- **At the live edge:** return to live when playback catches up (on by
+  default).
+- **When idle:** return to live after a time without any input (off by
+  default).
+- **Keys:** click a key to remove it; click **Add key** and press the new
+  key to add one. A key can only do one thing; if it was used elsewhere,
+  the panel says what changed. **Reset all keys to defaults** restores the
+  table in the jury section above. The mouse and the on-screen buttons
+  always work.
+
+These take effect at once, without restarting recording.
+
+### Display
+
+- **Language:** *Automatic* (follows the system language: German on a
+  German system, otherwise English), *English* or *Deutsch*. Applies at
+  once.
+- **Full screen:** applies at once.
+- **Monitor:** which screen to open on at the next start (0 = wherever the
+  window opens; 1, 2 … in the system's order).
+- **Settings PIN:** leave empty for none. It keeps curious hands out of the
+  settings; it is not a security feature.
+
+### Diagnostics
+
+For checking and troubleshooting: NDI version, memory and CPU use, screen
+rate, where the settings file and the log file are, and per camera the
+frame rate, dropped frames, buffer fill, signal losses and restarts.
+**Show the log folder** opens the folder with the log files.
+
+### When something goes wrong
+
+| Problem | What to do |
+|---|---|
+| A camera shows **No signal** | Check that vMix is sending that output over NDI and the network cable. Jury Replay reconnects by itself when the signal comes back. |
+| A source is *(not on the network)* | Same as above. The name must match what vMix sends. |
+| One camera is a little ahead of the others | Inputs → raise **Sync offset** on that camera until it matches the others. |
+| The buffer holds less than its length | Diagnostics says "holds X of Y s". Right after starting it's still filling. Otherwise it grows by itself. |
+| Something else | Diagnostics → **Show the log folder** and send the newest log file. It lists every signal loss, format change and error with the time. |
+
+### Where things are kept
+
+| What | macOS | Windows |
+|---|---|---|
+| Settings | `~/Library/Application Support/jury-replay/config.toml` | `%APPDATA%\jury-replay\config.toml` |
+| Logs (the newest 20 runs) | `…/jury-replay/logs/` | `…\jury-replay\logs\` |
+
+The recording itself lives only in memory; nothing is written to disk.
