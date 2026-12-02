@@ -30,6 +30,10 @@ pub use codec::Scale;
 pub use playhead::{Bounds, Mode, Playhead, PlayheadConfig};
 use worker::{Direction, Shared, Work};
 
+/// Inputs whose oldest frames are this close together count as having
+/// started together (see [`Engine::bounds`]).
+const OLDEST_SPREAD_US: i64 = 1_000_000;
+
 /// The live slot of one input (see [`recorder::Input::live`]).
 pub type LiveSlot = Arc<Mutex<Option<Arc<LiveFrame>>>>;
 /// Called from worker threads when a new picture is ready (e.g. request a repaint).
@@ -174,7 +178,7 @@ impl Engine {
         if self.focus == Some(i) { Scale::Full } else { Scale::Half }
     }
 
-    /// Oldest stored frame and newest frame (stored or live) across all inputs.
+    /// Oldest usable moment and newest frame (stored or live) across all inputs.
     /// The newest live frame counts because it's what was on screen when the
     /// jury paused, even if the encoder hasn't stored it yet.
     pub fn bounds(&self) -> Bounds {
@@ -188,10 +192,12 @@ impl Engine {
                 newest(f.pts_us);
             }
         }
-        for t in &self.tiles {
-            if let Some(o) = t.input.ring.oldest() {
-                b.oldest = Some(b.oldest.map_or(o.pts_us, |x: i64| x.min(o.pts_us)));
-            }
+        // Oldest: the moment from which every input that started (or still
+        // has footage) at about the same time can show a frame. Inputs whose
+        // footage begins much later (connected later) don't hold the others back.
+        let oldest: Vec<i64> = self.tiles.iter().filter_map(|t| t.input.ring.oldest()).map(|m| m.pts_us).collect();
+        if let Some(&first) = oldest.iter().min() {
+            b.oldest = oldest.iter().copied().filter(|&o| o - first <= OLDEST_SPREAD_US).max();
         }
         b
     }

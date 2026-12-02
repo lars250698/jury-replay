@@ -232,3 +232,14 @@ fn inputs_without_footage_show_nothing_but_others_work() {
     let rs = rings_of(&e);
     wait(&mut e, T0, "both", |v| in_sync(&rs, v, T0 + 7000 * MS) && v.tiles[1].is_some());
 }
+
+#[test]
+fn oldest_moment_has_a_frame_on_every_camera_that_started_together() {
+    // Cameras that started a few ms apart, plus one connected 6 s later.
+    let rings = [ring(T0, 20 * MS, T0 + 9000 * MS), ring(T0 + 7 * MS, 20 * MS, T0 + 9000 * MS), ring(T0 + 12 * MS, 20 * MS, T0 + 9000 * MS), ring(T0 + 6000 * MS, 20 * MS, T0 + 9000 * MS)];
+    let mut e = engine(rings.iter().cloned().map(input).collect());
+    assert_eq!(e.bounds().oldest, Some(T0 + 12 * MS));
+    e.act_at(Action::Seek(T0), T0);
+    let v = wait(&mut e, T0, "first three cameras", |v| v.tiles[..3].iter().all(|p| p.is_some()));
+    assert!(v.tiles[3].is_none(), "the late camera has nothing yet, and doesn't hold the others back");
+}
