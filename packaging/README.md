@@ -11,7 +11,28 @@ Every push runs clippy and the tests on macOS and Windows. A push to `main`
 them from the run's **Artifacts**:
 
 - `jury-replay-macOS`: `Jury-Replay-<version>-macos-arm64.dmg`
-- `jury-replay-Windows`: `Jury Replay_<version>_x64-setup.exe`
+- `jury-replay-Windows`: `Jury-Replay-<version>-windows-x64-setup.exe`
+
+## Making a release
+
+1. Set the new version in the root `Cargo.toml` (`[workspace.package]
+   version`), run `cargo build` once so `Cargo.lock` follows, and commit.
+2. Tag that commit and push the tag:
+   ```bash
+   git tag v0.2.0
+   ```
+   ```bash
+   git push origin v0.2.0
+   ```
+3. CI checks that the tag matches the version, runs clippy and the tests,
+   builds both installers and creates a **draft release** "Jury Replay
+   v0.2.0" with the DMG and the Windows installer attached and notes listing
+   the commits since the last release.
+4. On GitHub → **Releases**, open the draft, adjust the notes if you like,
+   and press **Publish release**.
+
+A tag that doesn't match the version stops the run before anything is
+built.
 
 ## By hand
 

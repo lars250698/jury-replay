@@ -11,7 +11,6 @@ import CoreGraphics
 import Foundation
 
 let amber = CGColor(red: 240 / 255, green: 168 / 255, blue: 30 / 255, alpha: 1)
-let red = CGColor(red: 224 / 255, green: 49 / 255, blue: 49 / 255, alpha: 1)
 let white = CGColor(red: 0.95, green: 0.95, blue: 0.96, alpha: 1)
 
 func draw(_ ctx: CGContext, _ s: CGFloat) {
@@ -66,11 +65,6 @@ func draw(_ ctx: CGContext, _ s: CGFloat) {
     ctx.setFillColor(white)
     ctx.addPath(tri)
     ctx.fillPath()
-
-    // Small red "recording" dot, top left.
-    let d = s * 0.075
-    ctx.setFillColor(red)
-    ctx.fillEllipse(in: CGRect(x: inset + s * 0.11, y: s - inset - s * 0.11 - d, width: d, height: d))
 }
 
 func render(_ size: Int) -> CGContext {

@@ -81,11 +81,13 @@ itself.
 1. Install the **NDI Runtime** (free, from ndi.video/tools; it comes with
    NDI Tools). Without it Jury Replay can't receive the cameras and says so
    on the jury screen.
-2. Install Jury Replay:
+2. Download the installer for your system from the project's **Releases**
+   page on GitHub (github.com/lars250698/jury-replay/releases) and install
+   it:
    - **macOS:** open the `.dmg` and drag *Jury Replay* to *Applications*.
      The first time, right-click it → **Open** → **Open** (macOS asks once
      because the app isn't from the App Store).
-   - **Windows:** run `Jury Replay_…_x64-setup.exe`. If Windows says
+   - **Windows:** run `Jury-Replay-…-windows-x64-setup.exe`. If Windows says
      "Windows protected your PC", click **More info** → **Run anyway** (once).
      It installs for the current user and adds a Start-menu entry.
 

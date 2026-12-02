@@ -84,11 +84,13 @@ Holt die Wiedergabe die Gegenwart ein, wechselt sie von selbst zu **Live**.
 1. Die **NDI Runtime** installieren (kostenlos, von ndi.video/tools; sie ist
    bei den NDI Tools dabei). Ohne sie kommen keine Kamerabilder an, und
    Jury Replay sagt das auf dem Jury-Bildschirm.
-2. Jury Replay installieren:
+2. Den Installer für Ihr System von der **Releases**-Seite des Projekts auf
+   GitHub (github.com/lars250698/jury-replay/releases) laden und
+   installieren:
    - **macOS:** die `.dmg` öffnen und *Jury Replay* in *Programme* ziehen.
      Beim ersten Mal mit Rechtsklick → **Öffnen** → **Öffnen** starten (macOS
      fragt einmal, weil das Programm nicht aus dem App Store kommt).
-   - **Windows:** `Jury Replay_…_x64-setup.exe` ausführen. Meldet Windows
+   - **Windows:** `Jury-Replay-…-windows-x64-setup.exe` ausführen. Meldet Windows
      „Der Computer wurde durch Windows geschützt“, auf **Weitere
      Informationen** → **Trotzdem ausführen** klicken (einmalig). Es wird für
      den aktuellen Benutzer installiert und erscheint im Startmenü.
