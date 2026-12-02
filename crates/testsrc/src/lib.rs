@@ -84,7 +84,7 @@ pub struct Scene {
 impl Scene {
     /// `camera` is 1-based and only affects the look and the burned-in label.
     pub fn new(width: usize, height: usize, camera: u8) -> Self {
-        assert!(width % 2 == 0 && width >= 64 && height >= 64);
+        assert!(width.is_multiple_of(2) && width >= 64 && height >= 64);
         let mut rng = Rng::new(0xC0FFEE + camera as u64);
         let cw = width / 2;
         let mut base = YuvImage {

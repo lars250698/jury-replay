@@ -1,6 +1,6 @@
 //! jpeg-bench: can this machine keep up with 4 cameras into a JPEG ring buffer?
 //!
-//! Usage: jpeg-bench [--width 1920] [--height 1080] [--fps 50] [--inputs 4]
+//! Usage: jpeg-bench [--width 1920] [--height 1080] [--fps 30] [--inputs 4]
 //!                   [--seconds 3] [--threads N] [--noise 2.0] [--quality 85]
 //!                   [--sample out.jpg]
 
@@ -28,7 +28,7 @@ fn parse_args() -> Args {
     let mut a = Args {
         width: 1920,
         height: 1080,
-        fps: 50.0,
+        fps: 30.0,
         inputs: 4,
         seconds: 3.0,
         threads: cores.min(8),

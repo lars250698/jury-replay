@@ -1,0 +1,11 @@
+[package]
+name = "ndi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Minimal NDI 6 bindings: runtime-loaded libndi, source discovery, receive and send"
+
+[dependencies]
+libloading = "0.8"
+thiserror.workspace = true

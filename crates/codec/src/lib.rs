@@ -89,7 +89,7 @@ impl UyvyFrame<'_> {
         if self.width == 0 || self.height == 0 {
             return Err(CodecError::InvalidFrame("zero size"));
         }
-        if self.width % 2 != 0 {
+        if !self.width.is_multiple_of(2) {
             return Err(CodecError::InvalidFrame("UYVY width must be even"));
         }
         if self.stride < self.width * 2 {
@@ -136,7 +136,7 @@ impl YuvImage {
         for row in 0..h {
             let s = &src.data[row * src.stride..row * src.stride + w * 2];
             let y = &mut self.y[row * w..(row + 1) * w];
-            for (i, px) in s.chunks_exact(4).enumerate() {
+            for (i, px) in s.as_chunks::<4>().0.iter().enumerate() {
                 y[2 * i] = px[1];
                 y[2 * i + 1] = px[3];
             }
@@ -147,7 +147,7 @@ impl YuvImage {
                     let s = &src.data[row * src.stride..row * src.stride + w * 2];
                     let u = &mut self.u[row * cw..(row + 1) * cw];
                     let v = &mut self.v[row * cw..(row + 1) * cw];
-                    for (i, px) in s.chunks_exact(4).enumerate() {
+                    for (i, px) in s.as_chunks::<4>().0.iter().enumerate() {
                         u[i] = px[0];
                         v[i] = px[2];
                     }
@@ -161,7 +161,7 @@ impl YuvImage {
                     let s1 = &src.data[r1 * src.stride..r1 * src.stride + w * 2];
                     let u = &mut self.u[crow * cw..(crow + 1) * cw];
                     let v = &mut self.v[crow * cw..(crow + 1) * cw];
-                    for (i, (a, b)) in s0.chunks_exact(4).zip(s1.chunks_exact(4)).enumerate() {
+                    for (i, (a, b)) in s0.as_chunks::<4>().0.iter().zip(s1.as_chunks::<4>().0).enumerate() {
                         u[i] = ((a[0] as u16 + b[0] as u16 + 1) >> 1) as u8;
                         v[i] = ((a[2] as u16 + b[2] as u16 + 1) >> 1) as u8;
                     }

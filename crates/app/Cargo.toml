@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 codec = { path = "../codec" }
 testsrc = { path = "../testsrc" }
+ndi = { path = "../ndi" }
 eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
 egui-wgpu = "0.38"
 bytemuck = { version = "1", features = ["derive"] }

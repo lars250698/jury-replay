@@ -1,0 +1,22 @@
+[package]
+name = "recorder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Ingest: video sources → JPEG encoder threads → ring buffers, plus live frames"
+
+[[bin]]
+name = "jr-record"
+path = "src/bin/jr-record.rs"
+
+[dependencies]
+buffer = { path = "../buffer" }
+codec = { path = "../codec" }
+ndi = { path = "../ndi" }
+testsrc = { path = "../testsrc" }
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

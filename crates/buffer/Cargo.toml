@@ -1,0 +1,10 @@
+[package]
+name = "buffer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Ring buffer of encoded frames with time- and byte-based eviction"
+
+[dependencies]
+parking_lot = "0.12"

@@ -1,0 +1,11 @@
+[package]
+name = "ndi-testsrc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Sends synthetic camera feeds as NDI sources, for testing without cameras"
+
+[dependencies]
+ndi = { path = "../ndi" }
+testsrc = { path = "../testsrc" }
