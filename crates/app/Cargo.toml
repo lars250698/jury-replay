@@ -1,0 +1,17 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "jury-replay"
+path = "src/main.rs"
+
+[dependencies]
+codec = { path = "../codec" }
+testsrc = { path = "../testsrc" }
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
+egui-wgpu = "0.38"
+bytemuck = { version = "1", features = ["derive"] }

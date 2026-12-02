@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+thiserror = "2"
+turbojpeg-sys = { version = "1.2", default-features = false, features = ["pkg-config", "require-simd"] }
+
+[profile.release]
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2

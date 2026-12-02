@@ -1,0 +1,10 @@
+[package]
+name = "testsrc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Synthetic camera scenes (UYVY) for tests, benchmarks and the NDI test sender"
+
+[dependencies]
+codec = { path = "../codec" }

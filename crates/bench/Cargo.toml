@@ -1,0 +1,15 @@
+[package]
+name = "bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Phase 0 benchmark: JPEG encode/decode throughput for the replay buffer"
+
+[[bin]]
+name = "jpeg-bench"
+path = "src/main.rs"
+
+[dependencies]
+codec = { path = "../codec" }
+testsrc = { path = "../testsrc" }
