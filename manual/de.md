@@ -22,7 +22,9 @@ Die Anleitung hat zwei Teile:
   zeigen. **WIEDERHOLUNG −0:07** (gelb), wenn zurückgeschaut wird; die Zeit
   sagt, wie weit hinter Live das Bild ist. Daneben: *Angehalten*,
   *Wiedergabe* oder *Wiedergabe in Zeitlupe*.
-- **Mitte:** die Kameras, alle vier im 2×2-Raster oder eine vergrößert.
+- **Mitte:** die Kameras, alle vier im 2×2-Raster oder eine vergrößert. Eine
+  vergrößerte Kamera wächst aus ihrem Platz im Raster heraus (und kehrt
+  dorthin zurück), so sieht man immer, welche es ist.
 - **Unter den Kameras:** die Zeitleiste. Rechts ist *jetzt*, links die
   älteste Aufnahme, die noch da ist (standardmäßig eine Minute).
 - **Unten:** vier große Knöpfe. Die kleine Beschriftung darunter ist die

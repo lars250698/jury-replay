@@ -16,12 +16,21 @@ pub const REPLAY_AMBER: Color32 = Color32::from_rgb(240, 168, 30);
 const BG: Color32 = Color32::from_rgb(18, 18, 20);
 const PANEL: Color32 = Color32::from_rgb(30, 30, 34);
 const BUTTON: Color32 = Color32::from_rgb(44, 44, 50);
+const BUTTON_HOVER: Color32 = Color32::from_rgb(60, 60, 68);
 const TEXT: Color32 = Color32::from_rgb(235, 235, 240);
 const MUTED: Color32 = Color32::from_rgb(150, 150, 160);
 const WARN: Color32 = Color32::from_rgb(240, 190, 90);
 
 /// Mouse-wheel distance (points) per frame step.
 const WHEEL_STEP: f32 = 24.0;
+
+/// Animation lengths (seconds). Short on purpose: the jury must never wait
+/// for the screen; the animation only shows where a camera went.
+const ZOOM_TIME: f32 = 0.22;
+const FADE_TIME: f32 = 0.15;
+const HOVER_TIME: f32 = 0.1;
+/// One breath of the dot in the LIVE label.
+const PULSE_PERIOD: f32 = 1.6;
 
 /// What the screen needs to know about one camera besides its picture.
 pub struct CameraInfo {
@@ -89,12 +98,29 @@ impl JuryScreen {
                 let r = ui.painter().text(area.center_top() + vec2(0.0, 4.0), Align2::CENTER_TOP, p, FontId::proportional(20.0), WARN);
                 area.min.y = r.max.y + 8.0;
             }
-            let rects: Vec<(usize, Rect)> = match enlarged {
-                Some(i) if i < cams.len() => vec![(i, video::fit_16_9(area))],
-                _ => grid(area, cams.len()).into_iter().enumerate().collect(),
-            };
-            for (i, r) in rects {
-                if self.tile(ui, i, r, v, &cams[i]) {
+            // Enlarging grows a camera from its place in the grid to the
+            // whole area while the others fade out; going back reverses it.
+            let ctx = ui.ctx().clone();
+            let enlarged = enlarged.filter(|&i| i < cams.len());
+            let cells = grid(area, cams.len());
+            let full = video::fit_16_9(area);
+            let zoom: Vec<f32> = (0..cams.len())
+                .map(|i| ctx.animate_bool_with_time_and_easing(ui.scope_id().with(("zoom", i)), enlarged == Some(i), ZOOM_TIME, egui::emath::easing::cubic_out))
+                .collect();
+            // How far the other cameras are faded out.
+            let cover = zoom.iter().copied().fold(0.0, f32::max);
+            // Growing cameras last, so they are drawn over the others.
+            let mut order: Vec<usize> = (0..cams.len()).collect();
+            order.sort_by(|&a, &b| zoom[a].total_cmp(&zoom[b]));
+            for i in order {
+                let z = zoom[i];
+                let fade = if z > 0.0 { 0.0 } else { cover };
+                if fade >= 0.99 {
+                    continue; // hidden behind the enlarged camera
+                }
+                let rect = cells[i].lerp_towards(&full, z);
+                let clickable = enlarged.is_none() || enlarged == Some(i);
+                if self.tile(ui, i, rect, v, &cams[i], fade, clickable) {
                     out.push(JuryAction::Enlarge(if enlarged == Some(i) { None } else { Some(i) }));
                 }
             }
@@ -114,10 +140,13 @@ impl JuryScreen {
         out
     }
 
-    /// One camera. Returns true when clicked.
-    fn tile(&mut self, ui: &mut egui::Ui, idx: usize, rect: Rect, v: &View, cam: &CameraInfo) -> bool {
+    /// One camera, `fade` (0–1) of the way to invisible. Returns true when
+    /// clicked.
+    #[allow(clippy::too_many_arguments)]
+    fn tile(&mut self, ui: &mut egui::Ui, idx: usize, rect: Rect, v: &View, cam: &CameraInfo, fade: f32, clickable: bool) -> bool {
         let rect = video::fit_16_9(rect.shrink(4.0));
-        let resp = ui.interact(rect, ui.scope_id().with(("tile", idx)), Sense::click());
+        let id = ui.scope_id().with(("tile", idx));
+        let resp = ui.interact(rect, id, if clickable { Sense::click() } else { Sense::hover() });
         let painter = ui.painter_at(rect.expand(2.0));
         painter.rect_filled(rect, 6.0, Color32::BLACK);
         let picture = v.tiles.get(idx).cloned().flatten();
@@ -140,15 +169,18 @@ impl JuryScreen {
             painter.text(rect.center(), Align2::CENTER_CENTER, m, FontId::proportional(30.0), TEXT);
         }
         let border = if message.is_some() { Color32::from_gray(80) } else { mode_color };
-        let width = if resp.hovered() { 6.0 } else { 4.0 };
-        painter.rect_stroke(rect, 6.0, Stroke::new(width, border), StrokeKind::Inside);
+        let hover = ui.ctx().animate_bool_with_time(id.with("hover"), clickable && resp.hovered(), HOVER_TIME);
+        painter.rect_stroke(rect, 6.0, Stroke::new(4.0 + 2.0 * hover, border), StrokeKind::Inside);
 
         let label = format!("{}  {}", idx + 1, cam.label);
         let galley = painter.layout_no_wrap(label, FontId::proportional(22.0), TEXT);
         let bg = Rect::from_min_size(rect.min + vec2(12.0, 12.0), galley.size() + vec2(16.0, 8.0));
         painter.rect_filled(bg, 6.0, Color32::from_black_alpha(170));
         painter.galley(bg.min + vec2(8.0, 4.0), galley, TEXT);
-        resp.clicked()
+        if fade > 0.0 {
+            painter.rect_filled(rect.expand(2.0), 6.0, BG.gamma_multiply(fade));
+        }
+        clickable && resp.clicked()
     }
 }
 
@@ -188,10 +220,18 @@ pub fn format_behind(d: Duration) -> String {
 fn status_bar(ui: &mut egui::Ui, v: &View, enlarged: bool, slow_rate: f64, settings_button: bool, out: &mut Vec<JuryAction>) {
     ui.horizontal(|ui| {
         ui.set_min_height(56.0);
-        let (text, fg, bg, dot) = match v.mode {
-            Mode::Live => (tr("LIVE").to_owned(), Color32::WHITE, LIVE_RED, true),
-            _ => (trf("REPLAY  {}", &[&format_behind(v.behind.unwrap_or_default())]), Color32::BLACK, REPLAY_AMBER, false),
-        };
+        let live = v.mode == Mode::Live;
+        let text = if live { tr("LIVE").to_owned() } else { trf("REPLAY  {}", &[&format_behind(v.behind.unwrap_or_default())]) };
+        // Red and amber blend into each other when the mode changes.
+        let t = ui.ctx().animate_bool_with_time(ui.scope_id().with("mode-color"), !live, FADE_TIME);
+        let bg = LIVE_RED.lerp_to_gamma(REPLAY_AMBER, t);
+        let fg = Color32::WHITE.lerp_to_gamma(Color32::BLACK, t);
+        // The "on air" dot breathes slowly while live.
+        let dot = live.then(|| {
+            let time = ui.input(|i| i.time) as f32;
+            ui.ctx().request_repaint_after(Duration::from_millis(33));
+            0.65 + 0.35 * (time * std::f32::consts::TAU / PULSE_PERIOD).cos()
+        });
         pill(ui, &text, 34.0, fg, bg, dot);
         if v.mode != Mode::Live {
             ui.add_space(16.0);
@@ -218,14 +258,15 @@ fn status_bar(ui: &mut egui::Ui, v: &View, enlarged: bool, slow_rate: f64, setti
     });
 }
 
-/// A coloured label, optionally led by a dot (the "on air" mark).
-fn pill(ui: &mut egui::Ui, text: &str, size: f32, fg: Color32, bg: Color32, dot: bool) {
+/// A coloured label, optionally led by a dot (the "on air" mark) drawn at
+/// the given opacity.
+fn pill(ui: &mut egui::Ui, text: &str, size: f32, fg: Color32, bg: Color32, dot: Option<f32>) {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(size), fg);
-    let dot_w = if dot { size * 0.8 } else { 0.0 };
+    let dot_w = if dot.is_some() { size * 0.8 } else { 0.0 };
     let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(32.0 + dot_w, 12.0), Sense::hover());
     ui.painter().rect_filled(rect, 10.0, bg);
-    if dot {
-        ui.painter().circle_filled(pos2(rect.left() + 16.0 + size * 0.25, rect.center().y), size * 0.22, fg);
+    if let Some(a) = dot {
+        ui.painter().circle_filled(pos2(rect.left() + 16.0 + size * 0.25, rect.center().y), size * 0.22, bg.lerp_to_gamma(fg, a));
     }
     ui.painter().galley(rect.min + vec2(16.0 + dot_w, 6.0), galley, fg);
 }
@@ -332,25 +373,30 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
     let w = (ui.available_width() - gap * 3.0) / 4.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for (command, icon, label, accent, on) in specs {
+        for (n, (command, icon, label, accent, on)) in specs.into_iter().enumerate() {
             let (rect, resp) = ui.allocate_exact_size(vec2(w, 84.0), Sense::click());
             if resp.clicked() {
                 out.push(command.action());
             }
-            let (fill, fg) = if on {
-                (accent, if accent == REPLAY_AMBER { Color32::BLACK } else { Color32::WHITE })
-            } else if resp.hovered() {
-                (Color32::from_rgb(60, 60, 68), TEXT)
-            } else {
-                (BUTTON, TEXT)
-            };
+            // Hover and the highlighted state (Live, Slow motion) fade in
+            // and out instead of switching.
+            let id = ui.scope_id().with(("button", n));
+            let hover = ui.ctx().animate_bool_with_time(id.with("hover"), resp.hovered(), HOVER_TIME);
+            let lit = ui.ctx().animate_bool_with_time(id.with("on"), on, FADE_TIME);
+            let mut fill = BUTTON.lerp_to_gamma(BUTTON_HOVER, hover).lerp_to_gamma(accent, lit);
+            if resp.is_pointer_button_down_on() {
+                fill = fill.lerp_to_gamma(Color32::BLACK, 0.2);
+            }
+            let on_fg = if accent == REPLAY_AMBER { Color32::BLACK } else { Color32::WHITE };
+            let fg = TEXT.lerp_to_gamma(on_fg, lit);
             let p = ui.painter();
             p.rect_filled(rect, CornerRadius::same(12), fill);
             // In replay the Live button carries a red outline: it's the way out.
             if matches!(icon, Icon::Live) && !live {
                 p.rect_stroke(rect, 12.0, Stroke::new(3.0, LIVE_RED), StrokeKind::Inside);
             }
-            let icon_color = if on { fg } else if matches!(icon, Icon::Live) { LIVE_RED } else { accent };
+            let idle_icon = if matches!(icon, Icon::Live) { LIVE_RED } else { accent };
+            let icon_color = idle_icon.lerp_to_gamma(on_fg, lit);
             let galley = p.layout_no_wrap(label.to_owned(), FontId::proportional(28.0), fg);
             let content_w = 36.0 + 14.0 + galley.size().x;
             let left = rect.center().x - content_w / 2.0;

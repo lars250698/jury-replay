@@ -20,7 +20,9 @@ This manual has two parts:
 - **Top left:** **LIVE** (red) when you see the cameras as they are now.
   **REPLAY −0:07** (amber) when you look back; the time says how far behind
   live you are. Next to it: *Paused*, *Playing* or *Playing in slow motion*.
-- **Middle:** the cameras, all four in a 2×2 grid, or one enlarged.
+- **Middle:** the cameras, all four in a 2×2 grid, or one enlarged. An
+  enlarged camera grows out of its place in the grid (and shrinks back into
+  it), so you always see which one it is.
 - **Below the cameras:** the timeline. The right end is *now*, the left end
   is the oldest footage that is kept (by default one minute).
 - **Bottom:** four large buttons. The small label under each one is its key.
