@@ -142,9 +142,9 @@ impl ReplayApp {
         })
     }
 
-    fn apply(&mut self, a: JuryAction) {
+    fn apply(&mut self, ctx: &egui::Context, a: JuryAction) {
         if std::env::var_os("JR_DEBUG_ACTIONS").is_some() {
-            eprintln!("action {a:?}");
+            eprintln!("action {a:?} (frame {}, pass {})", ctx.cumulative_frame_nr(), ctx.current_pass_index());
         }
         self.last_input = Instant::now();
         match a {
@@ -256,7 +256,7 @@ impl eframe::App for ReplayApp {
             });
             let events = ui.input(|i| i.events.clone());
             for a in self.keymap.actions(&events) {
-                self.apply(a);
+                self.apply(&ctx, a);
             }
         }
         if let Some(idle) = self.config.idle_live()
@@ -322,7 +322,7 @@ impl eframe::App for ReplayApp {
         let keymap = if self.setup.open { &self.setup.keymap } else { &self.keymap };
         let actions = self.screen.show(ui, &v, &cams, self.enlarged, &settings, keymap);
         for a in actions {
-            self.apply(a);
+            self.apply(&ctx, a);
         }
     }
 

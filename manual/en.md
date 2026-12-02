@@ -32,7 +32,7 @@ This manual has two parts:
 | **Live** | Enter | Back to the live picture. |
 | **Back 5 s** | ← or J | Pauses and jumps 5 seconds back. Press again to go further back. |
 | **Pause / Play** | Space | Pauses, or plays on from where you are. |
-| **Slow motion 0.5×** | S | Switches slow motion on or off. Stays on until you switch it off. |
+| **Slow motion 0.5×** | S | Switches slow motion on or off. Pressed while live, it plays on in slow motion from the moment on screen. Stays on until you switch it off. |
 
 Every camera always shows the same moment, also in slow motion and while
 scrubbing.

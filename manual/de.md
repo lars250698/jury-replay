@@ -35,7 +35,7 @@ Die Anleitung hat zwei Teile:
 | **Live** | Enter | Zurück zum Live-Bild. |
 | **5 s zurück** | ← oder J | Hält an und springt 5 Sekunden zurück. Nochmal drücken, um weiter zurückzugehen. |
 | **Pause / Abspielen** | Leertaste | Hält an oder spielt ab der aktuellen Stelle weiter. |
-| **Zeitlupe 0,5×** | S | Schaltet die Zeitlupe ein oder aus. Bleibt an, bis sie wieder ausgeschaltet wird. |
+| **Zeitlupe 0,5×** | S | Schaltet die Zeitlupe ein oder aus. Bei Live gedrückt, läuft das Bild ab dem aktuellen Moment in Zeitlupe weiter. Bleibt an, bis sie wieder ausgeschaltet wird. |
 
 Alle Kameras zeigen immer denselben Moment, auch in Zeitlupe und beim
 Spulen.

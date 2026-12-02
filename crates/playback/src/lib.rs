@@ -268,7 +268,7 @@ impl Engine {
             Action::Live => ph.go_live(),
             Action::Back => ph.back(now, live_pts, b),
             Action::PlayPause => ph.play_pause(now, live_pts, b),
-            Action::ToggleSlow => ph.toggle_slow(now),
+            Action::ToggleSlow => ph.toggle_slow(now, live_pts, b),
             Action::Seek(pts) => ph.seek(now, pts, b),
             Action::Step(n) => {
                 let here = ph.position(now).unwrap_or(live_pts);

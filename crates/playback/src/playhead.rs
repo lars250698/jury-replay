@@ -119,8 +119,14 @@ impl Playhead {
     }
 
     /// Slow motion on/off. Stays set across modes; while playing it takes
-    /// effect immediately without a jump.
-    pub fn toggle_slow(&mut self, now: i64) {
+    /// effect immediately without a jump. While live it starts slow-motion
+    /// playback from the moment on screen.
+    pub fn toggle_slow(&mut self, now: i64, live_pts: i64, b: Bounds) {
+        if self.mode == Mode::Live {
+            self.slow = true;
+            self.set(Mode::Playing, b.clamp(live_pts), now);
+            return;
+        }
         if let Some(p) = self.position(now) {
             self.anchor_pts = p;
             self.anchor_now = now;
@@ -146,8 +152,11 @@ impl Playhead {
     /// footage, and returns to Live when playback reaches the live edge.
     pub fn update(&mut self, now: i64, b: Bounds) {
         let Some(p) = self.position(now) else { return };
+        // Slower than real time never catches up with live (it would only
+        // "reach" the edge between two frames), so only 1× returns to live.
         if self.mode == Mode::Playing
             && self.cfg.auto_live
+            && self.speed() >= 1.0
             && b.newest.is_some_and(|n| p >= n)
         {
             self.go_live();
@@ -213,18 +222,37 @@ mod tests {
         ph.seek(0, 10 * S, b);
         ph.play_pause(0, 0, b);
         assert_eq!(ph.position(2 * S), Some(12 * S));
-        ph.toggle_slow(2 * S);
+        ph.toggle_slow(2 * S, 0, b);
         assert_eq!(ph.position(2 * S), Some(12 * S), "no jump when switching");
         assert_eq!(ph.position(6 * S), Some(14 * S), "half speed");
-        ph.toggle_slow(6 * S);
+        ph.toggle_slow(6 * S, 0, b);
         assert_eq!(ph.position(7 * S), Some(15 * S));
-        // Slow set while live applies to the next playback.
-        ph.go_live();
-        ph.toggle_slow(7 * S);
+    }
+
+    #[test]
+    fn slow_motion_while_live_plays_slowly_from_the_live_moment() {
+        let mut ph = Playhead::new(PlayheadConfig::default());
+        // Live, the newest frame on screen is at 100 s.
+        ph.toggle_slow(100 * S, 100 * S, bounds(0, 100 * S));
         assert!(ph.slow());
-        ph.seek(7 * S, 20 * S, b);
-        ph.play_pause(7 * S, 0, b);
-        assert_eq!(ph.position(9 * S), Some(21 * S));
+        assert_eq!((ph.mode(), ph.position(100 * S)), (Mode::Playing, Some(100 * S)));
+        // It falls behind live and doesn't snap back to it: between two
+        // frames the playhead can be at or past the newest one.
+        for t in 1..=20 {
+            let now = 100 * S + t * S / 60;
+            ph.update(now, bounds(0, 100 * S));
+            assert_eq!(ph.mode(), Mode::Playing, "still playing after {t} display frames");
+        }
+        // (Held at the newest frame until the next one arrives, then half speed.)
+        let held_until = 100 * S + 20 * S / 60;
+        ph.update(104 * S, bounds(0, 104 * S));
+        let p = 100 * S + (104 * S - held_until) / 2;
+        assert_eq!((ph.mode(), ph.position(104 * S)), (Mode::Playing, Some(p)), "half speed");
+        // Slow off: 1× from there; Live returns to live as always.
+        ph.toggle_slow(104 * S, 0, bounds(0, 104 * S));
+        assert_eq!(ph.position(106 * S), Some(p + 2 * S));
+        ph.go_live();
+        assert_eq!(ph.mode(), Mode::Live);
     }
 
     #[test]
@@ -259,7 +287,7 @@ mod tests {
         let mut ph = Playhead::new(PlayheadConfig::default());
         let b = bounds(0, 1000 * S);
         ph.seek(0, 10 * S, b);
-        ph.toggle_slow(0);
+        ph.toggle_slow(0, 0, b);
         ph.play_pause(0, 0, b);
         assert_eq!(ph.position(4 * S), Some(12 * S));
         ph.set_config(4 * S, PlayheadConfig { slow_rate: 0.25, ..Default::default() });
