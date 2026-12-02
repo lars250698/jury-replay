@@ -164,6 +164,13 @@ impl Engine {
         self.playhead.cfg
     }
 
+    /// Change Back step, slow-motion rate or auto-live; applies at once.
+    pub fn set_config(&mut self, cfg: PlayheadConfig) {
+        if cfg != self.playhead.cfg {
+            self.playhead.set_config(clock::now_us(), cfg);
+        }
+    }
+
     /// The enlarged camera: shown at full size and used for frame steps.
     /// `None` = multiview (all tiles at half size).
     pub fn set_focus(&mut self, focus: Option<usize>) {

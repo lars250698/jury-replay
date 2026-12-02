@@ -129,6 +129,30 @@ impl InputStats {
     }
 }
 
+/// Resident memory of this process in bytes (current on macOS, peak on
+/// other Unix systems; `None` where not available yet, e.g. Windows).
+pub fn process_rss_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
+    unsafe {
+        let mut info: libc::proc_taskinfo = std::mem::zeroed();
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        let n = libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTASKINFO, 0, &mut info as *mut _ as *mut libc::c_void, size);
+        if n == size {
+            return Some(info.pti_resident_size);
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    // SAFETY: getrusage fills the struct we pass.
+    unsafe {
+        let mut ru: libc::rusage = std::mem::zeroed();
+        if libc::getrusage(libc::RUSAGE_SELF, &mut ru) == 0 {
+            return Some(ru.ru_maxrss as u64 * 1024);
+        }
+    }
+    None
+}
+
 /// One running input: its ring, live slot and counters.
 pub struct Input {
     pub config: InputConfig,
@@ -153,22 +177,40 @@ pub struct Recorder {
 
 impl Recorder {
     /// Start recording. `ndi` is required if any input is an NDI source.
+    /// Fails if any input can't be started.
     pub fn start(cfg: &RecorderConfig, inputs: Vec<InputConfig>, ndi: Option<&ndi::Ndi>) -> Result<Self, String> {
+        let (rec, failed) = Self::start_each(cfg, inputs, ndi);
+        match failed.into_iter().next() {
+            Some((_, e)) => Err(e),
+            None => Ok(rec),
+        }
+    }
+
+    /// Start every input that can be started. Returns the recorder (with the
+    /// inputs that started, in order) and, for each input that couldn't be
+    /// started, its index in `inputs` and why.
+    pub fn start_each(cfg: &RecorderConfig, inputs: Vec<InputConfig>, ndi: Option<&ndi::Ndi>) -> (Self, Vec<(usize, String)>) {
         let stop = Arc::new(AtomicBool::new(false));
         let mut running = Vec::new();
+        let mut failed = Vec::new();
         for (idx, ic) in inputs.into_iter().enumerate() {
-            let source: Box<dyn Source> = match &ic.source {
-                SourceKind::Ndi(name) => {
-                    let ndi = ndi.ok_or("NDI source configured but NDI is not loaded")?;
-                    Box::new(NdiSource::new(ndi, name, &format!("Jury Replay {}", idx + 1)).map_err(|e| e.to_string())?)
-                }
+            let source: Result<Box<dyn Source>, String> = match &ic.source {
+                SourceKind::Ndi(name) => match ndi {
+                    None => Err("NDI runtime not available".to_owned()),
+                    Some(ndi) => NdiSource::new(ndi, name, &format!("Jury Replay {}", idx + 1))
+                        .map(|s| Box::new(s) as Box<dyn Source>)
+                        .map_err(|e| e.to_string()),
+                },
                 SourceKind::Synthetic { width, height, fps, camera } => {
-                    Box::new(SyntheticSource::new(*width, *height, *fps, *camera))
+                    Ok(Box::new(SyntheticSource::new(*width, *height, *fps, *camera)))
                 }
             };
-            running.push(spawn_input(idx, ic, source, cfg.clone(), stop.clone()));
+            match source {
+                Ok(src) => running.push(spawn_input(running.len(), ic, src, cfg.clone(), stop.clone())),
+                Err(e) => failed.push((idx, e)),
+            }
         }
-        Ok(Recorder { inputs: running, stop })
+        (Recorder { inputs: running, stop }, failed)
     }
 
     /// Stop all threads and wait for them.

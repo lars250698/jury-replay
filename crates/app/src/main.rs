@@ -1,60 +1,76 @@
 //! Jury Replay: records up to four NDI cameras and lets the jury pause,
 //! go back, play in slow motion and step frames on all angles at once.
 //!
-//! Sources are synthetic by default, or NDI:
-//!   jury-replay                                   four synthetic 1080p30 cameras
-//!   jury-replay --ndi "HOST (Cam A)" --ndi ...    up to four named NDI sources
-//!   jury-replay --ndi-auto [FILTER]               first four NDI sources found
-//!                                                 (names containing FILTER, sorted)
-//! Options:
-//!   --window 60          seconds of footage kept
-//!   --windowed           run in a window instead of full screen
-//!   --idle-live N        return to live after N seconds without input (off by default)
-//!   --dev                show developer figures at the bottom
+//! Settings live in a config file and are changed with the Settings button
+//! (top right; optionally behind a PIN). On the first start they open by
+//! themselves.
 //!
-//! Keys: Enter live · ← or J back 5 s · Space play/pause · S slow motion
+//! Options (mostly for development):
+//!   --config PATH                use this config file instead of the default
+//!   --ndi "HOST (Cam A)" ...     use these NDI sources for this run (repeat, up to 4)
+//!   --ndi-auto [FILTER]          use the first four NDI sources found (names containing FILTER)
+//!   --synthetic [N]              use N generated test cameras (default 4)
+//!   --windowed                   run in a window instead of full screen
+//!   --setup                      open setup mode at start
+//!   --dev                        show developer figures at the bottom
+//! Sources given on the command line replace the configured ones for this
+//! run; leaving setup saves them to the config file.
+//!
+//! Keys (defaults): Enter live · ← or J back · Space play/pause · S slow motion
 //!       , / . frame step · 1–4 enlarge · 0 or Esc all cameras
-//! Mouse: buttons · click a camera to enlarge · click/drag the timeline ·
-//!        wheel steps frames in replay
 
+mod config;
+mod diag;
 mod jury;
 mod keys;
+mod pipeline;
+mod setup;
 mod video;
 
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use config::{Config, InputSlot, Loaded, SYNTHETIC};
 use eframe::egui;
 use jury::{CameraInfo, JuryScreen};
-use keys::JuryAction;
-use playback::{Engine, EngineConfig, EngineInput, Mode};
-use recorder::{InputConfig, Recorder, RecorderConfig, SourceKind};
+use keys::{JuryAction, KeyMap};
+use pipeline::Pipeline;
+use playback::Mode;
+use setup::Setup;
 
-const INPUTS: usize = 4;
-const SYNTH_LABELS: [&str; INPUTS] = ["Front", "Side left", "Side right", "Overhead"];
+const SYNTH_LABELS: [&str; 4] = ["Front", "Side left", "Side right", "Overhead"];
 /// A live tile shows "No signal" when its source has sent nothing for this long.
 const NO_SIGNAL_AFTER: Duration = Duration::from_secs(1);
 
 struct Options {
-    inputs: Vec<InputConfig>,
+    config_path: PathBuf,
+    config: Config,
+    open_setup: bool,
+    notice: Option<String>,
     ndi: Option<ndi::Ndi>,
-    window: Duration,
+    ndi_info: Result<String, String>,
     windowed: bool,
-    idle_live: Option<Duration>,
     dev: bool,
 }
 
 struct ReplayApp {
-    recorder: Recorder,
-    engine: Engine,
+    ndi: Option<ndi::Ndi>,
+    ndi_info: Result<String, String>,
+    config_path: PathBuf,
+    /// Settings in effect (labels, controls, keys and display apply live).
+    config: Config,
+    /// Settings recording was started with.
+    running: Config,
+    keymap: KeyMap,
+    pipeline: Pipeline,
     screen: JuryScreen,
-    labels: Vec<String>,
+    setup: Setup,
+    health: diag::Health,
     enlarged: Option<usize>,
-    window: Duration,
-    idle_live: Option<Duration>,
     last_input: Instant,
-    dev: Option<DevStats>,
+    fullscreen: bool,
+    dev: bool,
+    notice: Option<String>,
 }
 
 impl ReplayApp {
@@ -62,15 +78,12 @@ impl ReplayApp {
         let rs = cc.wgpu_render_state.as_ref().ok_or("wgpu backend required")?;
         video::VideoRenderer::install(rs);
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        let labels: Vec<String> = opts.inputs.iter().map(|i| i.label.clone()).collect();
-        let cfg = RecorderConfig { window: opts.window, ..Default::default() };
-        let recorder = Recorder::start(&cfg, opts.inputs, opts.ndi.as_ref())?;
-        let ctx = cc.egui_ctx.clone();
-        let engine = Engine::new(
-            recorder.inputs.iter().map(EngineInput::from).collect(),
-            EngineConfig::default(),
-            Arc::new(move || ctx.request_repaint()),
-        );
+        let (keymap, warnings) = KeyMap::from_config(&opts.config.keys);
+        let mut notice = opts.notice;
+        if !warnings.is_empty() {
+            notice = Some(format!("Config [keys]: {}", warnings.join("; ")));
+        }
+        let pipeline = Pipeline::start(&opts.config, opts.ndi.as_ref(), &cc.egui_ctx);
         // Keep "No signal" and the timeline current even when no frames arrive.
         let ctx = cc.egui_ctx.clone();
         std::thread::spawn(move || {
@@ -79,17 +92,26 @@ impl ReplayApp {
                 ctx.request_repaint();
             }
         });
-        let n = recorder.inputs.len();
+        let mut setup = Setup::new(&opts.config, &keymap);
+        if opts.open_setup {
+            setup.open_now(&opts.config, &keymap, opts.ndi.as_ref());
+        }
         Ok(ReplayApp {
-            recorder,
-            engine,
-            screen: JuryScreen::new(n),
-            labels,
+            screen: JuryScreen::new(pipeline.slots.len()),
+            pipeline,
+            ndi: opts.ndi,
+            ndi_info: opts.ndi_info,
+            config_path: opts.config_path,
+            running: opts.config.clone(),
+            fullscreen: opts.config.display.fullscreen && !opts.windowed,
+            config: opts.config,
+            keymap,
+            setup,
+            health: diag::Health::new(),
             enlarged: None,
-            window: opts.window,
-            idle_live: opts.idle_live,
             last_input: Instant::now(),
-            dev: opts.dev.then(|| DevStats::new(n)),
+            dev: opts.dev,
+            notice,
         })
     }
 
@@ -99,133 +121,153 @@ impl ReplayApp {
         }
         self.last_input = Instant::now();
         match a {
-            JuryAction::Engine(a) => self.engine.act(a),
+            JuryAction::Engine(a) => self.pipeline.engine.act(a),
             JuryAction::Enlarge(e) => {
-                self.enlarged = e.filter(|&i| i < self.recorder.inputs.len());
-                self.engine.set_focus(self.enlarged);
+                self.enlarged = e.filter(|&i| i < self.pipeline.slots.len());
+                self.pipeline.engine.set_focus(self.enlarged);
             }
+            JuryAction::OpenSettings => {
+                if self.setup.ask_to_open(&self.config) {
+                    self.setup.open_now(&self.config, &self.keymap, self.ndi.as_ref());
+                }
+            }
+        }
+    }
+
+    /// Settings that apply without restarting recording.
+    fn apply_live(&mut self, ctx: &egui::Context, new: Config, keymap: &KeyMap) {
+        self.pipeline.engine.set_config(new.playhead());
+        if *keymap != self.keymap {
+            self.keymap = keymap.clone();
+        }
+        if new.display.fullscreen != self.config.display.fullscreen {
+            self.fullscreen = new.display.fullscreen;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        }
+        self.config = new;
+    }
+
+    /// Restart recording with new inputs/buffer settings (clears the buffer).
+    fn restart_recording(&mut self, ctx: &egui::Context, new: Config) {
+        self.pipeline.recorder.stop();
+        self.pipeline = Pipeline::start(&new, self.ndi.as_ref(), ctx);
+        self.screen = JuryScreen::new(self.pipeline.slots.len());
+        self.enlarged = None;
+        self.running = new.clone();
+        self.config = new;
+    }
+
+    fn save(&mut self) {
+        let mut c = self.config.clone();
+        c.keys = self.keymap.to_config();
+        match config::save(&self.config_path, &c) {
+            Ok(()) => self.notice = None,
+            Err(e) => self.notice = Some(format!("Couldn't save the settings: {e}")),
         }
     }
 }
 
 impl eframe::App for ReplayApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // Nothing keeps keyboard focus, so Space/Enter never "press" a
-        // clicked button a second time: keys go only through the key table.
-        ui.memory_mut(|m| {
-            if let Some(id) = m.focused() {
-                m.surrender_focus(id)
-            }
-        });
-        let events = ui.input(|i| i.events.clone());
-        for a in keys::actions(&events) {
-            self.apply(a);
+        let ctx = ui.ctx().clone();
+        if self.setup.pin_step(&ctx, &self.config) {
+            self.setup.open_now(&self.config, &self.keymap, self.ndi.as_ref());
         }
-        if let Some(idle) = self.idle_live
-            && self.engine.mode() != Mode::Live
+        // While settings or the PIN prompt are open, keys belong to them.
+        if !self.setup.busy() {
+            // Nothing keeps keyboard focus in jury mode, so Space/Enter never
+            // "press" a clicked button a second time: keys go only through
+            // the key map.
+            ui.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id)
+                }
+            });
+            let events = ui.input(|i| i.events.clone());
+            for a in self.keymap.actions(&events) {
+                self.apply(a);
+            }
+        }
+        if let Some(idle) = self.config.idle_live()
+            && self.pipeline.engine.mode() != Mode::Live
             && self.last_input.elapsed() >= idle
+            && !self.setup.open
         {
-            self.engine.act(playback::Action::Live);
+            self.pipeline.engine.act(playback::Action::Live);
+        }
+        self.health.update(&self.pipeline.recorder, &self.pipeline.engine);
+
+        if self.setup.open {
+            let cx = setup::Context {
+                running: &self.running,
+                pipeline: &self.pipeline,
+                health: &self.health,
+                ndi_info: &self.ndi_info,
+                config_path: &self.config_path,
+                notice: self.notice.as_deref(),
+            };
+            let req = self.setup.show(ui, &cx);
+            let live = setup::live_part(&self.setup.draft, &self.running);
+            let keymap = self.setup.keymap.clone();
+            self.apply_live(&ctx, live, &keymap);
+            match req {
+                setup::Request::None => {}
+                setup::Request::ApplyRecording => self.restart_recording(&ctx, self.setup.draft.clone()),
+                setup::Request::Close { apply } => {
+                    if apply {
+                        self.restart_recording(&ctx, self.setup.draft.clone());
+                    }
+                    self.save();
+                }
+            }
         }
 
-        let v = self.engine.tick();
+        let v = self.pipeline.engine.tick();
         if v.mode == Mode::Playing {
-            ui.ctx().request_repaint();
+            ctx.request_repaint();
         }
-        if let Some(dev) = &mut self.dev {
-            dev.update(&self.recorder, &self.engine);
-            egui::Panel::bottom("dev").show(ui, |ui| dev.show(ui));
+        if self.dev {
+            egui::Panel::bottom("dev").show(ui, |ui| {
+                ui.label(egui::RichText::new(format!("UI {:.0} fps", self.health.ui_fps)).monospace().size(11.0).weak());
+                for (i, h) in self.health.inputs.iter().enumerate() {
+                    ui.label(egui::RichText::new(h.line(i + 1)).monospace().size(11.0).weak());
+                }
+            });
         }
         let cams: Vec<CameraInfo> = self
-            .recorder
-            .inputs
+            .pipeline
+            .slots
             .iter()
-            .zip(&self.labels)
-            .map(|(i, l)| CameraInfo { label: l.clone(), has_signal: i.stats.has_signal(NO_SIGNAL_AFTER) })
+            .zip(&self.pipeline.recorder.inputs)
+            .map(|(&slot, input)| CameraInfo {
+                label: pipeline::label(&self.config, slot),
+                has_signal: input.stats.has_signal(NO_SIGNAL_AFTER),
+            })
             .collect();
-        let pc = self.engine.config();
-        let settings = jury::ScreenSettings { window: self.window, back_step: pc.back_step, slow_rate: pc.slow_rate };
-        let actions = self.screen.show(ui, &v, &cams, self.enlarged, &settings);
+        let pc = self.pipeline.engine.config();
+        let settings = jury::ScreenSettings { window: self.running.window(), back_step: pc.back_step, slow_rate: pc.slow_rate, settings_button: !self.setup.open };
+        let keymap = if self.setup.open { &self.setup.keymap } else { &self.keymap };
+        let actions = self.screen.show(ui, &v, &cams, self.enlarged, &settings, keymap);
         for a in actions {
             self.apply(a);
         }
     }
 
     fn on_exit(&mut self) {
-        self.recorder.stop();
-    }
-}
-
-/// Developer figures (`--dev`); moves to setup mode in Phase 4.
-struct DevStats {
-    t: Instant,
-    frames: u64,
-    prev: Vec<(u64, u64, u64)>,
-    ui_fps: f64,
-    lines: Vec<String>,
-}
-
-impl DevStats {
-    fn new(n: usize) -> Self {
-        DevStats { t: Instant::now(), frames: 0, prev: vec![(0, 0, 0); n], ui_fps: 0.0, lines: vec![String::new(); n] }
-    }
-
-    fn update(&mut self, rec: &Recorder, engine: &Engine) {
-        self.frames += 1;
-        let el = self.t.elapsed().as_secs_f64();
-        if el < 1.0 {
-            return;
-        }
-        self.ui_fps = self.frames as f64 / el;
-        for (i, input) in rec.inputs.iter().enumerate() {
-            let s = &input.stats;
-            let (cap, enc, enc_us) =
-                (s.captured.load(Ordering::Relaxed), s.encoded.load(Ordering::Relaxed), s.encode_us_total.load(Ordering::Relaxed));
-            let (pc, pe, pu) = self.prev[i];
-            let rs = input.ring.stats();
-            let c = engine.cache_stats(i);
-            self.lines[i] = format!(
-                "C{}  {:>4.1} fps  enc {:.1} ms  drops q{} src{}  buffer {:>4.1} s {:>4.0} MB  cache {:>3.0} MB  · {}",
-                i + 1,
-                (cap - pc) as f64 / el,
-                if enc > pe { (enc_us - pu) as f64 / (enc - pe) as f64 / 1000.0 } else { 0.0 },
-                s.queue_dropped.load(Ordering::Relaxed),
-                s.source_dropped.load(Ordering::Relaxed),
-                rs.span().as_secs_f64(),
-                rs.bytes_used as f64 / 1_048_576.0,
-                c.bytes as f64 / 1_048_576.0,
-                s.format.lock(),
-            );
-            self.prev[i] = (cap, enc, enc_us);
-        }
-        self.frames = 0;
-        self.t = Instant::now();
-    }
-
-    fn show(&self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new(format!("UI {:.0} fps", self.ui_fps)).monospace().size(11.0).weak());
-        for l in &self.lines {
-            ui.label(egui::RichText::new(l).monospace().size(11.0).weak());
-        }
-    }
-}
-
-/// "HOST (Front cam)" → "Front cam".
-fn short_name(ndi_name: &str) -> String {
-    match (ndi_name.find('('), ndi_name.rfind(')')) {
-        (Some(a), Some(b)) if b > a => ndi_name[a + 1..b].to_owned(),
-        _ => ndi_name.to_owned(),
+        self.pipeline.recorder.stop();
     }
 }
 
 fn configure() -> Result<Options, String> {
-    let mut named = Vec::new();
+    let mut config_path = config::default_path();
+    let mut named: Vec<String> = Vec::new();
     let mut auto: Option<String> = None;
-    let mut window = Duration::from_secs(60);
-    let (mut windowed, mut dev, mut idle_live) = (false, false, None);
+    let mut synthetic: Option<usize> = None;
+    let (mut windowed, mut dev, mut open_setup) = (false, false, false);
     let mut it = std::env::args().skip(1).peekable();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--config" => config_path = PathBuf::from(it.next().ok_or("--config needs a path")?),
             "--ndi" => named.push(it.next().ok_or("--ndi needs a source name")?),
             "--ndi-auto" => {
                 let filter = match it.peek() {
@@ -234,19 +276,19 @@ fn configure() -> Result<Options, String> {
                 };
                 auto = Some(filter);
             }
-            "--window" => {
-                let s: f64 = it.next().and_then(|v| v.parse().ok()).ok_or("--window needs seconds")?;
-                if s <= 0.0 {
-                    return Err("--window must be positive".into());
-                }
-                window = Duration::from_secs_f64(s);
+            "--synthetic" => {
+                let n = match it.peek().and_then(|v| v.parse::<usize>().ok()) {
+                    Some(n) => {
+                        it.next();
+                        n
+                    }
+                    None => 4,
+                };
+                synthetic = Some(n.clamp(1, config::MAX_INPUTS));
             }
             "--windowed" => windowed = true,
             "--dev" => dev = true,
-            "--idle-live" => {
-                let s: f64 = it.next().and_then(|v| v.parse().ok()).ok_or("--idle-live needs seconds")?;
-                idle_live = (s > 0.0).then(|| Duration::from_secs_f64(s));
-            }
+            "--setup" => open_setup = true,
             "-h" | "--help" => {
                 let doc: String = include_str!("main.rs")
                     .lines()
@@ -259,41 +301,61 @@ fn configure() -> Result<Options, String> {
             other => return Err(format!("unknown argument {other} (try --help)")),
         }
     }
-    if named.is_empty() && auto.is_none() {
-        let inputs = (0..INPUTS)
-            .map(|i| InputConfig {
-                label: SYNTH_LABELS[i].to_owned(),
-                source: SourceKind::Synthetic { width: 1920, height: 1080, fps: 30, camera: i as u8 + 1 },
-                offset: Duration::ZERO,
-            })
-            .collect();
-        return Ok(Options { inputs, ndi: None, window, windowed, idle_live, dev });
-    }
-    let ndi = ndi::Ndi::load().map_err(|e| e.to_string())?;
-    eprintln!("{} ({})", ndi.version(), ndi.library_path());
-    if let Some(filter) = auto {
-        let found = ndi::discover(&ndi, &filter, INPUTS, Duration::from_secs(4)).map_err(|e| e.to_string())?;
-        eprintln!("found {} NDI source(s){}:", found.len(), if filter.is_empty() { String::new() } else { format!(" matching {filter:?}") });
-        for n in &found {
-            eprintln!("  {n}");
+
+    let (mut config, mut notice) = match config::load(&config_path) {
+        Loaded::Ok(c) => (c, None),
+        Loaded::Missing(c) => {
+            open_setup = true;
+            (c, Some("First start: choose the cameras, then press Done.".to_owned()))
         }
-        for n in found {
-            if named.len() < INPUTS && !named.contains(&n) {
-                named.push(n);
+        Loaded::Broken(c, e) => {
+            open_setup = true;
+            (c, Some(format!("The settings file couldn't be read, so defaults are used: {e}")))
+        }
+    };
+
+    let (ndi, ndi_info) = match ndi::Ndi::load() {
+        Ok(n) => {
+            let info = format!("{} ({})", n.version(), n.library_path());
+            (Some(n), Ok(info))
+        }
+        Err(e) => (None, Err(e.to_string())),
+    };
+
+    // Command-line sources replace the configured ones for this run.
+    if let Some(filter) = &auto {
+        let n = ndi.as_ref().ok_or_else(|| format!("--ndi-auto: {}", ndi_info.clone().unwrap_err()))?;
+        let found = ndi::discover(n, filter, config::MAX_INPUTS, Duration::from_secs(4)).map_err(|e| e.to_string())?;
+        eprintln!("found {} NDI source(s)", found.len());
+        for f in found {
+            if named.len() < config::MAX_INPUTS && !named.contains(&f) {
+                named.push(f);
             }
         }
+        if named.is_empty() {
+            return Err("no NDI sources found".into());
+        }
     }
-    if named.is_empty() {
-        return Err("no NDI sources".into());
+    let cli_inputs: Option<Vec<InputSlot>> = if !named.is_empty() {
+        Some(named.into_iter().map(|n| InputSlot { source: n, ..Default::default() }).collect())
+    } else {
+        synthetic.map(|n| {
+            (0..n).map(|i| InputSlot { source: SYNTHETIC.into(), label: SYNTH_LABELS[i].into(), ..Default::default() }).collect()
+        })
+    };
+    if let Some(inputs) = cli_inputs {
+        if inputs.len() > config::MAX_INPUTS {
+            return Err(format!("at most {} sources", config::MAX_INPUTS));
+        }
+        config.inputs = inputs;
+        config.normalize();
+        if notice.is_none() {
+            notice = Some("Inputs come from the command line for this run. Leaving setup saves them.".to_owned());
+        }
+        // A command-line run with a fresh config shouldn't stop at setup.
+        open_setup = open_setup && std::env::args().any(|a| a == "--setup");
     }
-    if named.len() > INPUTS {
-        return Err(format!("at most {INPUTS} sources"));
-    }
-    let inputs = named
-        .into_iter()
-        .map(|n| InputConfig { label: short_name(&n), source: SourceKind::Ndi(n), offset: Duration::ZERO })
-        .collect();
-    Ok(Options { inputs, ndi: Some(ndi), window, windowed, idle_live, dev })
+    Ok(Options { config_path, config, open_setup, notice, ndi, ndi_info, windowed, dev })
 }
 
 fn main() -> eframe::Result {
@@ -304,14 +366,16 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         }
     };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Jury Replay")
-            .with_inner_size([1600.0, 1000.0])
-            .with_min_inner_size([960.0, 640.0])
-            .with_fullscreen(!opts.windowed),
-        ..Default::default()
-    };
+    let fullscreen = opts.config.display.fullscreen && !opts.windowed;
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Jury Replay")
+        .with_inner_size([1600.0, 1000.0])
+        .with_min_inner_size([960.0, 640.0])
+        .with_fullscreen(fullscreen);
+    if fullscreen && opts.config.display.monitor > 0 {
+        viewport = viewport.with_monitor(opts.config.display.monitor - 1);
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native(
         "jury-replay",
         options,

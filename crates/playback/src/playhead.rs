@@ -128,6 +128,15 @@ impl Playhead {
         self.slow = !self.slow;
     }
 
+    /// Change settings. A new slow-motion rate takes effect without a jump.
+    pub fn set_config(&mut self, now: i64, cfg: PlayheadConfig) {
+        if let Some(p) = self.position(now) {
+            self.anchor_pts = p;
+            self.anchor_now = now;
+        }
+        self.cfg = cfg;
+    }
+
     /// Pause at an exact position (timeline scrub, frame step).
     pub fn seek(&mut self, now: i64, pts: i64, b: Bounds) {
         self.set(Mode::Paused, b.clamp(pts), now);
@@ -243,6 +252,19 @@ mod tests {
         ph.update(S, bounds(15 * S, 75 * S));
         assert_eq!(ph.position(S), Some(15 * S));
         assert_eq!(ph.mode(), Mode::Paused);
+    }
+
+    #[test]
+    fn changing_the_slow_rate_while_playing_does_not_jump() {
+        let mut ph = Playhead::new(PlayheadConfig::default());
+        let b = bounds(0, 1000 * S);
+        ph.seek(0, 10 * S, b);
+        ph.toggle_slow(0);
+        ph.play_pause(0, 0, b);
+        assert_eq!(ph.position(4 * S), Some(12 * S));
+        ph.set_config(4 * S, PlayheadConfig { slow_rate: 0.25, ..Default::default() });
+        assert_eq!(ph.position(4 * S), Some(12 * S));
+        assert_eq!(ph.position(8 * S), Some(13 * S));
     }
 
     #[test]

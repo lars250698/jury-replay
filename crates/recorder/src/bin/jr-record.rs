@@ -90,27 +90,6 @@ fn parse() -> Args {
     a
 }
 
-/// Resident memory of this process in bytes (current where the OS tells us, else peak).
-fn rss_bytes() -> Option<u64> {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        let mut info: libc::proc_taskinfo = std::mem::zeroed();
-        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
-        let n = libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTASKINFO, 0, &mut info as *mut _ as *mut libc::c_void, size);
-        if n == size {
-            return Some(info.pti_resident_size);
-        }
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    unsafe {
-        let mut ru: libc::rusage = std::mem::zeroed();
-        if libc::getrusage(libc::RUSAGE_SELF, &mut ru) == 0 {
-            return Some(ru.ru_maxrss as u64 * 1024);
-        }
-    }
-    None
-}
-
 fn mb(b: usize) -> f64 {
     b as f64 / 1_048_576.0
 }
@@ -273,7 +252,7 @@ fn main() {
                 }
             }
         }
-        let rss = rss_bytes().map(|b| format!("{:.0} MB", b as f64 / 1_048_576.0)).unwrap_or_else(|| "n/a".into());
+        let rss = recorder::process_rss_bytes().map(|b| format!("{:.0} MB", b as f64 / 1_048_576.0)).unwrap_or_else(|| "n/a".into());
         print!("             total buffer {:.0}/{:.0} MB, process RSS {}", mb(total_used), mb(total_cap), rss);
         if a.verify {
             print!(", verify {verify_ok} ok / {verify_fail} failed");

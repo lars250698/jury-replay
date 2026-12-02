@@ -7,7 +7,7 @@ use std::time::Duration;
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 use playback::{Action, Mode, View};
 
-use crate::keys::{JuryAction, label_for};
+use crate::keys::{Command, JuryAction, KeyMap};
 use crate::video;
 
 pub const LIVE_RED: Color32 = Color32::from_rgb(224, 49, 49);
@@ -34,6 +34,8 @@ pub struct ScreenSettings {
     pub window: Duration,
     pub back_step: Duration,
     pub slow_rate: f64,
+    /// Show the Settings button (hidden while settings are open).
+    pub settings_button: bool,
 }
 
 pub struct JuryScreen {
@@ -55,21 +57,32 @@ impl JuryScreen {
         cams: &[CameraInfo],
         enlarged: Option<usize>,
         settings: &ScreenSettings,
+        keymap: &KeyMap,
     ) -> Vec<JuryAction> {
-        let ScreenSettings { window, back_step, slow_rate } = *settings;
+        let ScreenSettings { window, back_step, slow_rate, settings_button } = *settings;
         let mut out = Vec::new();
         let frame = egui::Frame::new().fill(BG);
         egui::Panel::top("jury-status").frame(frame.inner_margin(egui::Margin::symmetric(16, 10))).show(ui, |ui| {
-            status_bar(ui, v, enlarged.is_some(), slow_rate);
+            status_bar(ui, v, enlarged.is_some(), slow_rate, settings_button, &mut out);
         });
         egui::Panel::bottom("jury-buttons").frame(frame.inner_margin(egui::Margin::symmetric(16, 12))).show(ui, |ui| {
-            buttons(ui, v, back_step, slow_rate, &mut out);
+            buttons(ui, v, back_step, slow_rate, keymap, &mut out);
         });
         egui::Panel::bottom("jury-timeline").frame(frame.inner_margin(egui::Margin::symmetric(16, 4))).show(ui, |ui| {
             timeline(ui, v, window, &mut out);
         });
         egui::CentralPanel::default().frame(frame.inner_margin(8)).show(ui, |ui| {
             let area = ui.available_rect_before_wrap();
+            if cams.is_empty() {
+                ui.painter().text(
+                    area.center(),
+                    Align2::CENTER_CENTER,
+                    "No cameras are set up yet.\nClick Settings (top right) to choose them.",
+                    FontId::proportional(30.0),
+                    MUTED,
+                );
+                return;
+            }
             let rects: Vec<(usize, Rect)> = match enlarged {
                 Some(i) if i < cams.len() => vec![(i, video::fit_16_9(area))],
                 _ => grid(area, cams.len()).into_iter().enumerate().collect(),
@@ -166,7 +179,7 @@ pub fn format_behind(d: Duration) -> String {
     format!("−{}:{:02}", s / 60, s % 60)
 }
 
-fn status_bar(ui: &mut egui::Ui, v: &View, enlarged: bool, slow_rate: f64) {
+fn status_bar(ui: &mut egui::Ui, v: &View, enlarged: bool, slow_rate: f64, settings_button: bool, out: &mut Vec<JuryAction>) {
     ui.horizontal(|ui| {
         ui.set_min_height(56.0);
         let (text, fg, bg, dot) = match v.mode {
@@ -184,6 +197,15 @@ fn status_bar(ui: &mut egui::Ui, v: &View, enlarged: bool, slow_rate: f64) {
             ui.label(egui::RichText::new(state).size(28.0).color(TEXT));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if settings_button {
+                // Quiet on purpose: it's for the person setting up, not
+                // for judging lifts.
+                let b = egui::Button::new(egui::RichText::new("Settings").size(18.0).color(MUTED)).fill(PANEL).min_size(vec2(110.0, 40.0));
+                if ui.add(b).clicked() {
+                    out.push(JuryAction::OpenSettings);
+                }
+                ui.add_space(20.0);
+            }
             let hint = if enlarged { "Click the camera or press Esc to see all cameras" } else { "Click a camera to enlarge it" };
             ui.label(egui::RichText::new(hint).size(20.0).color(MUTED));
         });
@@ -282,32 +304,32 @@ enum Icon {
     Slow,
 }
 
-fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, out: &mut Vec<JuryAction>) {
+fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, keymap: &KeyMap, out: &mut Vec<JuryAction>) {
     let live = v.mode == Mode::Live;
     let playing = v.mode == Mode::Playing;
     let back = format!("Back {} s", back_step.as_secs_f64());
     let slow = format!("Slow motion {slow_rate}×");
-    let specs: [(JuryAction, Icon, &str, Color32, bool); 4] = [
-        // (action, icon, label, accent, highlighted)
-        (JuryAction::Engine(Action::Live), Icon::Live, "Live", LIVE_RED, live),
-        (JuryAction::Engine(Action::Back), Icon::Back, &back, TEXT, false),
+    let specs: [(Command, Icon, &str, Color32, bool); 4] = [
+        // (command, icon, label, accent, highlighted)
+        (Command::Live, Icon::Live, "Live", LIVE_RED, live),
+        (Command::Back, Icon::Back, &back, TEXT, false),
         (
-            JuryAction::Engine(Action::PlayPause),
+            Command::PlayPause,
             if live || playing { Icon::Pause } else { Icon::Play },
             if live || playing { "Pause" } else { "Play" },
             TEXT,
             false,
         ),
-        (JuryAction::Engine(Action::ToggleSlow), Icon::Slow, &slow, REPLAY_AMBER, v.slow),
+        (Command::Slow, Icon::Slow, &slow, REPLAY_AMBER, v.slow),
     ];
     let gap = 12.0;
     let w = (ui.available_width() - gap * 3.0) / 4.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for (action, icon, label, accent, on) in specs {
+        for (command, icon, label, accent, on) in specs {
             let (rect, resp) = ui.allocate_exact_size(vec2(w, 84.0), Sense::click());
             if resp.clicked() {
-                out.push(action);
+                out.push(command.action());
             }
             let (fill, fg) = if on {
                 (accent, if accent == REPLAY_AMBER { Color32::BLACK } else { Color32::WHITE })
@@ -329,7 +351,7 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, out
             let cy = rect.top() + 32.0;
             paint_icon(p, icon, Rect::from_center_size(pos2(left + 18.0, cy), Vec2::splat(32.0)), icon_color);
             p.galley(pos2(left + 50.0, cy - galley.size().y / 2.0), galley, fg);
-            keycap(p, label_for(action), pos2(rect.center().x, rect.bottom() - 18.0), fg);
+            keycap(p, keymap.label_for(command), pos2(rect.center().x, rect.bottom() - 18.0), fg);
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -338,6 +360,9 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, out
 }
 
 fn keycap(p: &egui::Painter, key: &str, center: Pos2, color: Color32) {
+    if key.is_empty() {
+        return; // no key bound: the button works by mouse only
+    }
     // The default font has no arrow glyphs: draw arrow keys as shapes.
     if key == "←" {
         let r = Rect::from_center_size(center, vec2(34.0, 22.0));
