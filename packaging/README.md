@@ -85,6 +85,10 @@ To sign:
 - `packaging/make-icons.swift`: draws the icon. After changing it run
   `swift packaging/make-icons.swift` (on a Mac) and commit the results in
   `packaging/icons/` and `crates/app/assets/icon-64.rgba`.
+- `crates/app/build.rs`: on Windows, puts `jury-replay.ico` and the name
+  into `jury-replay.exe`, so Explorer, the Start menu, the taskbar and the
+  installed-apps list show the icon. Needs the Windows SDK's resource
+  compiler, which comes with the MSVC build tools.
 - The app watches itself: the process you start keeps a second one (the app)
   running and starts it again after a crash. `--no-watchdog` switches that
   off for debugging.
