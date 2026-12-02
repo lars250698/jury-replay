@@ -694,7 +694,16 @@ mod tests {
         let src = Box::new(Flaky { inner: SyntheticSource::new(64, 64, 50, 1), n: 0 });
         let ic = InputConfig { label: String::new(), source: SourceKind::Synthetic { width: 64, height: 64, fps: 50, camera: 1 } };
         let mut input = spawn_input(0, ic, src, cfg, stop.clone());
-        std::thread::sleep(Duration::from_millis(1500));
+        // Wait for two restarts and 40 frames (more than two runs of 19
+        // frames between panics, so recording went on after both). Polled
+        // with a generous limit, not a fixed time: shared CI machines can be
+        // several times slower than a desk computer.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < deadline
+            && (input.stats.restarts.load(Ordering::Relaxed) < 2 || input.stats.encoded.load(Ordering::Relaxed) < 40)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         stop.store(true, Ordering::Relaxed);
         for t in input.threads.drain(..) {
             t.join().unwrap();
