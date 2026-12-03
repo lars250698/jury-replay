@@ -3,10 +3,12 @@
 //! operator quitting (a panic on the UI thread, or a crash). A quit ends with
 //! exit code 0 and a bad command line or config path with 2; neither
 //! restarts. On macOS, being killed on purpose (Ctrl+C, kill, Force Quit)
-//! ends with a signal and doesn't restart either. Windows has no signals:
-//! ending the app in Task Manager looks like any other unexpected exit, so it
-//! does restart; like after crashes, the watcher gives up after three such
-//! exits within a minute.
+//! ends with a signal and doesn't restart either. Windows has no signals, so
+//! there only the exits a crash leaves restart: a panic (101) or a Windows
+//! crash code (0xC0000005 and the like). Ending the app in Task Manager
+//! (exit code 1) stays ended: a program that comes back after being ended
+//! looks like malware to virus scanners, and the operator meant it. After
+//! three crashes within a minute the watcher gives up.
 //!
 //! Recording starts from scratch after a restart (the footage was in the
 //! crashed process), but the jury screen is back within seconds instead of
@@ -94,7 +96,23 @@ fn should_restart(status: &ExitStatus) -> bool {
             return !matches!(sig, libc_sig::SIGINT | libc_sig::SIGKILL | libc_sig::SIGTERM | libc_sig::SIGHUP);
         }
     }
-    !status.success() && status.code() != Some(EXIT_USAGE)
+    // No signals on Windows: ending a process (Task Manager, taskkill) is
+    // exit code 1, like many ordinary errors. Only crashes restart there.
+    #[cfg(windows)]
+    {
+        status.code().is_some_and(is_crash_code)
+    }
+    #[cfg(not(windows))]
+    {
+        !status.success() && status.code() != Some(EXIT_USAGE)
+    }
+}
+
+/// Exit codes only a crash leaves: Rust's code after a panic that wasn't
+/// caught, or a Windows crash code (NTSTATUS errors such as 0xC0000005, an
+/// access violation, or 0xC0000409, an abort).
+fn is_crash_code(code: i32) -> bool {
+    code == 101 || code as u32 >= 0xC000_0000
 }
 
 /// The few signal numbers needed (the same on macOS and Linux).
@@ -117,6 +135,7 @@ fn describe(status: &ExitStatus) -> String {
     match status.code() {
         // Rust's exit code after a panic that wasn't caught.
         Some(101) => "internal error (panic), exit code 101".into(),
+        Some(c) if is_crash_code(c) => format!("crash, exit code {:#010X}", c as u32),
         Some(c) => format!("exit code {c}"),
         None => "unknown".into(),
     }
@@ -126,28 +145,6 @@ fn describe(status: &ExitStatus) -> String {
 pub fn restarted() -> Option<(u32, String)> {
     let n = std::env::var(RESTARTS).ok()?.parse().ok()?;
     Some((n, std::env::var(LAST_EXIT).unwrap_or_default()))
-}
-
-// The exit statuses are built from raw Unix wait statuses.
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn restarts_only_after_unexpected_ends() {
-        use std::os::unix::process::ExitStatusExt;
-        // Raw wait statuses: exit code in the high byte, signal in the low bits.
-        let code = |c: i32| ExitStatus::from_raw(c << 8);
-        assert!(!should_restart(&code(0)), "quit");
-        assert!(!should_restart(&code(EXIT_USAGE)), "bad command line");
-        assert!(should_restart(&code(101)), "panic");
-        assert!(should_restart(&ExitStatus::from_raw(11)), "segfault");
-        assert!(should_restart(&ExitStatus::from_raw(6)), "abort");
-        assert!(!should_restart(&ExitStatus::from_raw(15)), "killed on purpose");
-        assert!(!should_restart(&ExitStatus::from_raw(2)), "Ctrl+C");
-        assert_eq!(describe(&code(101)), "internal error (panic), exit code 101");
-        assert_eq!(describe(&ExitStatus::from_raw(11)), "signal 11");
-    }
 }
 
 /// After an update: end this process so the new version takes over. Under
@@ -176,5 +173,40 @@ fn start_fresh(exe: &std::path::Path, args: &[String]) -> i32 {
             eprintln!("update: couldn't start the new version ({e})");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The exit statuses are built from raw Unix wait statuses.
+    #[cfg(unix)]
+    #[test]
+    fn restarts_only_after_unexpected_ends() {
+        use std::os::unix::process::ExitStatusExt;
+        // Raw wait statuses: exit code in the high byte, signal in the low bits.
+        let code = |c: i32| ExitStatus::from_raw(c << 8);
+        assert!(!should_restart(&code(0)), "quit");
+        assert!(!should_restart(&code(EXIT_USAGE)), "bad command line");
+        assert!(should_restart(&code(101)), "panic");
+        assert!(should_restart(&ExitStatus::from_raw(11)), "segfault");
+        assert!(should_restart(&ExitStatus::from_raw(6)), "abort");
+        assert!(!should_restart(&ExitStatus::from_raw(15)), "killed on purpose");
+        assert!(!should_restart(&ExitStatus::from_raw(2)), "Ctrl+C");
+        assert_eq!(describe(&code(101)), "internal error (panic), exit code 101");
+        assert_eq!(describe(&ExitStatus::from_raw(11)), "signal 11");
+    }
+
+    // On Windows these decide alone whether the app restarts.
+    #[test]
+    fn only_crashes_count_as_crash_codes() {
+        assert!(is_crash_code(101), "panic");
+        assert!(is_crash_code(0xC000_0005_u32 as i32), "access violation");
+        assert!(is_crash_code(0xC000_0409_u32 as i32), "abort (fast fail)");
+        assert!(!is_crash_code(0), "quit");
+        assert!(!is_crash_code(1), "ended in Task Manager, or an ordinary error");
+        assert!(!is_crash_code(EXIT_USAGE), "bad command line");
+        assert!(!is_crash_code(EXIT_UPDATED), "updated");
     }
 }
