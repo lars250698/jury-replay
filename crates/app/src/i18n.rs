@@ -209,6 +209,31 @@ fn german(en: &str) -> Option<&'static str> {
         "NDI sources on the network: {} (the list updates by itself)" => "NDI-Quellen im Netzwerk: {} (die Liste aktualisiert sich selbst)",
         "NDI isn't available: {}. Only test cameras can be used." => "NDI ist nicht verfügbar: {}. Nur Testkameras sind möglich.",
         "NDI® is a registered trademark of Vizrt NDI AB." => "NDI® ist eine eingetragene Marke der Vizrt NDI AB.",
+
+        // Updates
+        "The update couldn't be installed: {}" => "Das Update konnte nicht installiert werden: {}",
+        "Jury Replay {} is available." => "Jury Replay {} ist verfügbar.",
+        "Installing restarts Jury Replay. The recorded footage is lost. Don't do it during a meet." => {
+            "Die Installation startet Jury Replay neu. Die Aufnahmen gehen verloren. Nicht während eines Wettkampfs installieren."
+        }
+        "Install and restart" => "Installieren und neu starten",
+        "Not now" => "Jetzt nicht",
+        "Try again…" => "Erneut versuchen…",
+        "Install update…" => "Update installieren…",
+        "Downloading Jury Replay {}…" => "Jury Replay {} wird geladen…",
+        "{} of {} MB" => "{} von {} MB",
+        "{} MB" => "{} MB",
+        "Installed. Jury Replay starts again…" => "Installiert. Jury Replay startet neu…",
+        "Updates" => "Updates",
+        "not available in this copy" => "in dieser Kopie nicht verfügbar",
+        "checking…" => "wird geprüft…",
+        "up to date" => "aktuell",
+        "couldn't check (no internet connection?)" => "Prüfen nicht möglich (keine Internetverbindung?)",
+        "version {} is available (see the top of the settings)" => "Version {} ist verfügbar (siehe oben in den Einstellungen)",
+        "downloading…" => "wird geladen…",
+        "installing failed: {}" => "Installation fehlgeschlagen: {}",
+        "starting again…" => "startet neu…",
+        "Check now" => "Jetzt prüfen",
         "Camera slot {}" => "Kameraplatz {}",
         "Enabled" => "Aktiv",
         "Source" => "Quelle",

@@ -17,6 +17,7 @@ use crate::diag::Health;
 use crate::i18n::{self, num, num_short, tr, trf};
 use crate::keys::{Command, KeyMap, key_text};
 use crate::pipeline::{self, Pipeline};
+use crate::update::{State as UpdateState, Updates};
 
 /// Pause after a wrong PIN, so guessing all PINs takes a while. Not a
 /// security measure: the PIN only keeps curious hands out.
@@ -91,6 +92,7 @@ pub struct Context<'a> {
     pub ndi_info: &'a Result<String, String>,
     pub config_path: &'a Path,
     pub notice: Option<&'a str>,
+    pub updates: &'a Updates,
 }
 
 pub struct Setup {
@@ -102,6 +104,8 @@ pub struct Setup {
     capture: Option<Command>,
     note: Option<String>,
     confirm_close: bool,
+    /// "Install and restart?" is showing.
+    confirm_update: bool,
     sources: Option<Arc<Mutex<Vec<String>>>>,
 }
 
@@ -116,6 +120,7 @@ impl Setup {
             capture: None,
             note: None,
             confirm_close: false,
+            confirm_update: false,
             sources: None,
         }
     }
@@ -191,6 +196,7 @@ impl Setup {
                 if let Some(n) = cx.notice {
                     ui.colored_label(WARN, n);
                 }
+                self.update_banner(ui, cx.updates);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     for (t, name) in [
@@ -298,6 +304,61 @@ impl Setup {
                 }
             });
         }
+    }
+
+    /// At the top of the settings while an update is waiting or installing.
+    /// Installing restarts the app and loses the footage, so it asks first.
+    fn update_banner(&mut self, ui: &mut egui::Ui, updates: &Updates) {
+        let state = updates.state();
+        if !matches!(state, UpdateState::Available { .. } | UpdateState::Downloading { .. } | UpdateState::InstallFailed(_) | UpdateState::Restarting) {
+            self.confirm_update = false;
+            return;
+        }
+        ui.add_space(6.0);
+        let blue = crate::jury::UPDATE_BLUE;
+        egui::Frame::new().fill(blue.gamma_multiply(0.18)).stroke(egui::Stroke::new(1.0, blue)).corner_radius(8).inner_margin(10).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            match &state {
+                UpdateState::Available { version: text } | UpdateState::InstallFailed(text) => {
+                    let failed = matches!(state, UpdateState::InstallFailed(_));
+                    if failed {
+                        ui.colored_label(ERROR, trf("The update couldn't be installed: {}", &[text]));
+                    } else {
+                        ui.label(RichText::new(trf("Jury Replay {} is available.", &[text])).size(17.0).strong());
+                    }
+                    if self.confirm_update {
+                        ui.label(tr("Installing restarts Jury Replay. The recorded footage is lost. Don't do it during a meet."));
+                        ui.horizontal(|ui| {
+                            if ui.button(RichText::new(tr("Install and restart")).strong()).clicked() {
+                                self.confirm_update = false;
+                                updates.install();
+                            }
+                            if ui.button(tr("Not now")).clicked() {
+                                self.confirm_update = false;
+                            }
+                        });
+                    } else if ui.button(if failed { tr("Try again…") } else { tr("Install update…") }).clicked() {
+                        self.confirm_update = true;
+                    }
+                }
+                UpdateState::Downloading { version, done, total } => {
+                    ui.label(trf("Downloading Jury Replay {}…", &[version]));
+                    let mb = |b: u64| num(b as f64 / 1_000_000.0, 1);
+                    match total {
+                        Some(t) if *t > 0 => {
+                            ui.add(egui::ProgressBar::new(*done as f32 / *t as f32).text(trf("{} of {} MB", &[&mb(*done), &mb(*t)])));
+                        }
+                        _ => {
+                            ui.label(trf("{} MB", &[&mb(*done)]));
+                        }
+                    }
+                }
+                UpdateState::Restarting => {
+                    ui.label(tr("Installed. Jury Replay starts again…"));
+                }
+                _ => {}
+            }
+        });
     }
 
     fn inputs_tab(&mut self, ui: &mut egui::Ui, cx: &Context<'_>) {
@@ -587,6 +648,23 @@ fn diagnostics_tab(ui: &mut egui::Ui, cx: &Context<'_>) {
     row(ui, tr("Screen updates"), trf("{} per second", &[&num(cx.health.ui_fps, 0)]));
     row(ui, tr("Config file"), cx.config_path.display().to_string());
     row(ui, tr("Version"), env!("CARGO_PKG_VERSION").to_owned());
+    let updates = cx.updates.state();
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(tr("Updates")).strong());
+        ui.label(match &updates {
+            UpdateState::Off(_) => tr("not available in this copy").to_owned(),
+            UpdateState::Checking => tr("checking…").to_owned(),
+            UpdateState::UpToDate => tr("up to date").to_owned(),
+            UpdateState::CheckFailed(_) => tr("couldn't check (no internet connection?)").to_owned(),
+            UpdateState::Available { version } => trf("version {} is available (see the top of the settings)", &[version]),
+            UpdateState::Downloading { .. } => tr("downloading…").to_owned(),
+            UpdateState::InstallFailed(e) => trf("installing failed: {}", &[e]),
+            UpdateState::Restarting => tr("starting again…").to_owned(),
+        });
+        if matches!(updates, UpdateState::UpToDate | UpdateState::CheckFailed(_)) && ui.button(tr("Check now")).clicked() {
+            cx.updates.check();
+        }
+    });
     match crate::log::path() {
         Some(p) => {
             row(ui, tr("Log file"), p.display().to_string());

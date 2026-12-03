@@ -101,6 +101,24 @@ NDI ist bei Jury Replay dabei; sonst muss nichts installiert werden.
   Installer zeigt die Lizenzvereinbarung, installiert dann für den
   aktuellen Benutzer und legt einen Startmenü-Eintrag an.
 
+### Aktualisieren
+
+Startet Jury Replay mit Internetverbindung, sucht es nach einer neueren
+Version. Gibt es eine, erscheint ein kleiner **blauer Punkt** am Zahnrad,
+und oben in den Einstellungen steht *„Jury Replay … ist verfügbar.“*
+
+1. Auf **Update installieren…** klicken, dann auf **Installieren und neu
+   starten**.
+2. Jury Replay lädt das Update, installiert es und startet neu (unter
+   Windows erscheint kurz ein Fortschrittsfenster). Die Einstellungen
+   bleiben erhalten.
+
+Die Installation startet das Programm neu, daher **gehen die Aufnahmen
+verloren**: zu Hause oder vor dem Wettkampf aktualisieren, nie währenddessen.
+Ohne den Knopf wird nichts installiert. Ohne Internet (in der Halle normal)
+passiert nichts; das Programm läuft wie bisher. **Jetzt prüfen** unter
+*Diagnose* sucht erneut.
+
 ### Starten
 
 Jury Replay auf dem Computer starten, der den Jury-Bildschirm zeigt. Es
@@ -202,7 +220,8 @@ Zum Prüfen und zur Fehlersuche: NDI-Version, Speicher- und CPU-Last,
 Bildschirmrate, wo Einstellungsdatei und Protokolldatei liegen, und pro
 Kamera Bildrate, verworfene Bilder, Pufferfüllung, Signalverluste und
 Neustarts. **Protokollordner zeigen** öffnet den Ordner mit den
-Protokolldateien.
+Protokolldateien. *Updates* zeigt, ob eine neuere Version verfügbar ist
+(siehe *Aktualisieren*).
 
 ### Wenn etwas nicht stimmt
 

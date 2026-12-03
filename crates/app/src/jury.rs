@@ -21,6 +21,8 @@ const BUTTON_HOVER: Color32 = Color32::from_rgb(60, 60, 68);
 const TEXT: Color32 = Color32::from_rgb(235, 235, 240);
 const MUTED: Color32 = Color32::from_rgb(150, 150, 160);
 const WARN: Color32 = Color32::from_rgb(240, 190, 90);
+/// The "update ready" dot: not red or amber, which mean live and replay.
+pub const UPDATE_BLUE: Color32 = Color32::from_rgb(70, 140, 255);
 
 /// Animation lengths (seconds). Short on purpose: the jury must never wait
 /// for the screen; the animation only shows where a camera went.
@@ -51,6 +53,8 @@ pub struct ScreenSettings<'a> {
     pub slow_rate: f64,
     /// Show the Settings button (hidden while settings are open).
     pub settings_button: bool,
+    /// An update is ready to install: a dot on the gear.
+    pub update_dot: bool,
     pub problem: Option<&'a str>,
 }
 
@@ -74,7 +78,7 @@ impl JuryScreen {
         settings: &ScreenSettings<'_>,
         keymap: &KeyMap,
     ) -> Vec<JuryAction> {
-        let ScreenSettings { window, back_step, slow_rate, settings_button, problem } = *settings;
+        let ScreenSettings { window, back_step, slow_rate, settings_button, update_dot, problem } = *settings;
         let mut out = Vec::new();
         // No bar on top: the cameras get all the height the controls at the
         // bottom leave free.
@@ -84,7 +88,7 @@ impl JuryScreen {
             buttons(ui, v, back_step, slow_rate, keymap, &mut out);
         });
         egui::Panel::bottom("jury-timeline").show_separator_line(false).frame(frame.inner_margin(margin(12, 12, 4, 2))).show(ui, |ui| {
-            dock_row(ui, v, window, slow_rate, settings_button, &mut out);
+            dock_row(ui, v, window, slow_rate, settings_button, update_dot, &mut out);
         });
         egui::CentralPanel::default().frame(frame.inner_margin(margin(6, 6, 6, 0))).show(ui, |ui| {
             let mut area = ui.available_rect_before_wrap();
@@ -223,7 +227,7 @@ pub fn format_behind(d: Duration) -> String {
 
 /// The row above the buttons: LIVE / REPLAY and what playback does, the
 /// timeline, and the gear for the settings.
-fn dock_row(ui: &mut egui::Ui, v: &View, window: Duration, slow_rate: f64, settings_button: bool, out: &mut Vec<JuryAction>) {
+fn dock_row(ui: &mut egui::Ui, v: &View, window: Duration, slow_rate: f64, settings_button: bool, update_dot: bool, out: &mut Vec<JuryAction>) {
     ui.horizontal(|ui| {
         ui.set_min_height(DOCK_ROW);
         let live = v.mode == Mode::Live;
@@ -252,14 +256,14 @@ fn dock_row(ui: &mut egui::Ui, v: &View, window: Duration, slow_rate: f64, setti
         let gear_w = 44.0;
         let w = ui.available_width() - gear_w - ui.spacing().item_spacing.x;
         timeline(ui, v, window, w, out);
-        gear(ui, gear_w, settings_button, out);
+        gear(ui, gear_w, settings_button, update_dot, out);
     });
 }
 
 /// The settings button: a small, quiet gear, because it's for the person
 /// setting up, not for judging lifts. Hidden (its place kept) while the
-/// settings are open.
-fn gear(ui: &mut egui::Ui, size: f32, shown: bool, out: &mut Vec<JuryAction>) {
+/// settings are open. A blue dot means an update is ready to install.
+fn gear(ui: &mut egui::Ui, size: f32, shown: bool, dot: bool, out: &mut Vec<JuryAction>) {
     let sense = if shown { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), sense);
     if !shown {
@@ -269,6 +273,9 @@ fn gear(ui: &mut egui::Ui, size: f32, shown: bool, out: &mut Vec<JuryAction>) {
     let p = ui.painter();
     p.rect_filled(rect, 8.0, BUTTON.gamma_multiply(hover));
     paint_gear(p, rect.center(), size * 0.3, MUTED.lerp_to_gamma(TEXT, hover));
+    if dot {
+        p.circle_filled(rect.right_top() + vec2(-9.0, 9.0), 5.0, UPDATE_BLUE);
+    }
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }

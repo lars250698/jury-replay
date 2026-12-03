@@ -19,6 +19,9 @@ pub const RESTARTS: &str = "JURY_REPLAY_RESTARTS";
 pub const LAST_EXIT: &str = "JURY_REPLAY_LAST_EXIT";
 /// Exit code for a usage or configuration error (no restart).
 pub const EXIT_USAGE: i32 = 2;
+/// Exit code after an update was installed: start the new version, watcher
+/// included (the old watcher would otherwise stay in charge).
+const EXIT_UPDATED: i32 = 3;
 /// Give up after this many crashes within `CRASH_WINDOW` (something is
 /// broken for good, e.g. the graphics driver; don't loop forever).
 const MAX_CRASHES: usize = 3;
@@ -58,6 +61,9 @@ pub fn role() -> Role {
                 return Role::App;
             }
         };
+        if status.code() == Some(EXIT_UPDATED) {
+            return Role::Exit(start_fresh(&exe, &args));
+        }
         if !should_restart(&status) {
             return Role::Exit(status.code().unwrap_or(1));
         }
@@ -138,5 +144,34 @@ mod tests {
         assert!(!should_restart(&ExitStatus::from_raw(2)), "Ctrl+C");
         assert_eq!(describe(&code(101)), "internal error (panic), exit code 101");
         assert_eq!(describe(&ExitStatus::from_raw(11)), "signal 11");
+    }
+}
+
+/// After an update: end this process so the new version takes over. Under
+/// the watcher it starts the new version (watcher and app); without one
+/// (`--no-watchdog`) the app starts it itself.
+pub fn restart() -> ! {
+    if std::env::var_os(CHILD).is_some() {
+        std::process::exit(EXIT_UPDATED);
+    }
+    let code = match std::env::current_exe() {
+        Ok(exe) => start_fresh(&exe, &std::env::args().skip(1).collect::<Vec<_>>()),
+        Err(e) => {
+            eprintln!("update: couldn't find the app to start it again ({e})");
+            1
+        }
+    };
+    std::process::exit(code)
+}
+
+/// Starts the (updated) program as a new, independent process; returns the
+/// exit code for this one.
+fn start_fresh(exe: &std::path::Path, args: &[String]) -> i32 {
+    match Command::new(exe).args(args).env_remove(CHILD).env_remove(RESTARTS).env_remove(LAST_EXIT).spawn() {
+        Ok(_) => 0,
+        Err(e) => {
+            eprintln!("update: couldn't start the new version ({e})");
+            1
+        }
     }
 }

@@ -28,7 +28,8 @@ them from the run's **Artifacts**:
    v0.2.0" with the DMG and the Windows installer attached and notes listing
    the commits since the last release.
 4. On GitHub → **Releases**, open the draft, adjust the notes if you like,
-   and press **Publish release**.
+   and press **Publish release**. From then on installed copies offer it as
+   an update (see *Updates*).
 
 A tag that doesn't match the version stops the run before anything is
 built.
@@ -64,6 +65,54 @@ Writes `target\packages\Jury Replay_<version>_x64-setup.exe`. The installer
 installs for the current user (no administrator rights), in English or
 German, with a Start-menu entry and an uninstaller. cargo-packager downloads
 NSIS by itself.
+
+## Updates
+
+Installed copies look for a newer version at start-up and offer it in the
+settings (blue dot on the gear); the operator installs it with a button,
+never automatically, because the restart loses the recorded footage. How
+it works (`crates/app/src/update.rs`):
+
+- The app reads `latest.json` from the newest **published** release
+  (`…/releases/latest/download/latest.json`). Drafts are invisible, so
+  pressing *Publish release* is what sends an update out. The repository
+  must be public for this.
+- `latest.json` names the update file per system and its signature. The app
+  installs only files signed with the private key that belongs to
+  `packaging/update-key.pub`.
+- macOS: the update is `Jury-Replay-<version>-macos-arm64.app.tar.gz` (the
+  finished app); it replaces the app in place and starts again.
+- Windows: the update is the setup `.exe`; it runs with a progress bar
+  only, closes the app and starts the new version.
+- CI signs the update files (`package-macos.sh` and the Windows packaging
+  step) and the release job writes `latest.json` and attaches everything.
+
+While `packaging/update-key.pub` is empty, updates are off: the app says
+"not available in this copy" and CI only warns.
+
+**Setting it up (once):**
+
+1. Make a key pair (it asks for a password; you may leave it empty):
+   ```bash
+   cargo packager signer generate --path ~/jury-replay-update.key
+   ```
+2. Copy the contents of `~/jury-replay-update.key.pub` into
+   `packaging/update-key.pub` and commit it.
+3. On GitHub → Settings → Secrets and variables → Actions, add
+   `UPDATE_SIGNING_KEY` (the contents of `~/jury-replay-update.key`) and,
+   if you set one, `UPDATE_SIGNING_KEY_PASSWORD`.
+4. Keep the private key somewhere safe (password manager). Lost, installed
+   copies can't be updated any more and need a manual reinstall with a new
+   key.
+
+The first release that contains the key has to be installed by hand once;
+from then on copies update themselves.
+
+**Testing without GitHub:** serve a `latest.json` and the files locally and
+start an installed copy with
+`JURY_REPLAY_UPDATE_URL=http://127.0.0.1:8000/latest.json`. Development
+builds (`cargo run`) never update themselves: only an installed copy may
+replace itself.
 
 ## NDI inside the installers
 

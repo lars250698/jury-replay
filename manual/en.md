@@ -96,6 +96,21 @@ NDI comes with Jury Replay; nothing else needs to be installed.
   The installer shows the licence agreement, then installs for the current
   user and adds a Start-menu entry.
 
+### Updating
+
+When Jury Replay starts with an internet connection, it looks for a newer
+version. If there is one, a small **blue dot** appears on the gear, and the
+settings say *"Jury Replay … is available"* at the top.
+
+1. Click **Install update…**, then **Install and restart**.
+2. Jury Replay downloads the update, installs it and starts again (on
+   Windows a short progress window appears). The settings are kept.
+
+Installing restarts the program, so **the recorded footage is lost**:
+update at home or before the meet, never during it. Nothing is installed
+without the button. Without internet (normal at a venue) nothing happens;
+the program works as before. **Check now** under *Diagnostics* looks again.
+
 ### Starting
 
 Start Jury Replay on the computer that shows the jury screen. It opens in
@@ -188,7 +203,8 @@ These take effect at once, without restarting recording.
 For checking and troubleshooting: NDI version, memory and CPU use, screen
 rate, where the settings file and the log file are, and per camera the
 frame rate, dropped frames, buffer fill, signal losses and restarts.
-**Show the log folder** opens the folder with the log files.
+**Show the log folder** opens the folder with the log files. *Updates*
+shows whether a newer version is available (see *Updating*).
 
 ### When something goes wrong
 

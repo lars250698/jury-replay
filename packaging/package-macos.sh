@@ -12,6 +12,10 @@
 # asks "unidentified developer" on first open (right-click → Open). With a
 # Developer ID ("Developer ID Application: Name (TEAMID)") it is signed with
 # the hardened runtime; notarize the .dmg afterwards with `xcrun notarytool`.
+#
+# Updates: with UPDATE_SIGNING_KEY (and UPDATE_SIGNING_KEY_PASSWORD if the
+# key has one) it also writes the signed update, the app as .app.tar.gz plus
+# its .sig (see packaging/README.md, "Updates").
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -37,6 +41,18 @@ else
     codesign --force --deep -s - "$app"
 fi
 codesign --verify --deep --strict "$app"
+
+# The update: the finished (signed) app, packed with the .app folder at the
+# top, which is what the updater unpacks into /Applications.
+if [ -n "${UPDATE_SIGNING_KEY:-}" ]; then
+    update="target/packages/Jury-Replay-$version-macos-$arch.app.tar.gz"
+    rm -f "$update" "$update.sig"
+    COPYFILE_DISABLE=1 tar -czf "$update" -C target/packages "Jury Replay.app"
+    CARGO_PACKAGER_SIGN_PRIVATE_KEY="$UPDATE_SIGNING_KEY" \
+        CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD="${UPDATE_SIGNING_KEY_PASSWORD:-}" \
+        cargo packager signer sign "$update"
+    echo "built $update (signed)"
+fi
 
 # A plain disk image: the app and a shortcut to Applications to drag it to.
 stage=$(mktemp -d)

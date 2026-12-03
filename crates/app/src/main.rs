@@ -32,6 +32,7 @@ mod keys;
 mod log;
 mod pipeline;
 mod setup;
+mod update;
 mod video;
 mod watchdog;
 
@@ -83,6 +84,7 @@ struct ReplayApp {
     confirm_quit: bool,
     /// Quit was confirmed: let the next close request through.
     quit_ok: bool,
+    updates: update::Updates,
     /// Keeps the display and the computer awake while the app runs.
     _awake: Option<keepawake::KeepAwake>,
 }
@@ -129,6 +131,7 @@ impl ReplayApp {
             setup.open_now(&opts.config, &keymap, opts.ndi.as_ref());
         }
         Ok(ReplayApp {
+            updates: update::Updates::start(&cc.egui_ctx),
             screen: JuryScreen::new(pipeline.slots.len()),
             pipeline,
             ndi: opts.ndi,
@@ -295,6 +298,7 @@ impl eframe::App for ReplayApp {
                 ndi_info: &self.ndi_info,
                 config_path: &self.config_path,
                 notice: self.notice.as_deref(),
+                updates: &self.updates,
             };
             let req = self.setup.show(ui, &cx);
             let live = setup::live_part(&self.setup.draft, &self.running);
@@ -345,6 +349,7 @@ impl eframe::App for ReplayApp {
             back_step: pc.back_step,
             slow_rate: pc.slow_rate,
             settings_button: !self.setup.open,
+            update_dot: self.updates.available(),
             problem,
         };
         let keymap = if self.setup.open { &self.setup.keymap } else { &self.keymap };

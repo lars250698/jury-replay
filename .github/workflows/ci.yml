@@ -92,21 +92,35 @@ jobs:
           if (-not $done) { throw "The NDI SDK installer didn't finish within 10 minutes (log above)" }
           if ($p.ExitCode -ne 0) { throw "The NDI SDK installer failed with exit code $($p.ExitCode)" }
           packaging/stage-ndi.ps1
+      # UPDATE_SIGNING_KEY signs the update files (packaging/README.md,
+      # "Updates"). Only these steps see it; without it there are no updates.
       - name: Package (macOS)
         if: runner.os == 'macOS'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_KEY_PASSWORD: ${{ secrets.UPDATE_SIGNING_KEY_PASSWORD }}
         run: |
           brew install jpeg-turbo pkgconf
           packaging/package-macos.sh
       - name: Package (Windows)
         if: runner.os == 'Windows'
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_KEY_PASSWORD: ${{ secrets.UPDATE_SIGNING_KEY_PASSWORD }}
         run: |
           choco install nasm --no-progress -y
           $env:PATH = "C:\Program Files\NASM;$env:PATH"
           cargo packager --release -p app -f nsis
           # Same naming as the DMG, without spaces.
-          Get-ChildItem target/packages/*-setup.exe | ForEach-Object {
-            $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
-            Rename-Item $_.FullName "Jury-Replay-$v-windows-x64-setup.exe"
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $exe = "target/packages/Jury-Replay-$v-windows-x64-setup.exe"
+          Get-ChildItem target/packages/*_x64-setup.exe | ForEach-Object { Move-Item -Force $_.FullName $exe }
+          # The installer is also the update (it runs silently then).
+          if ($env:UPDATE_SIGNING_KEY) {
+            $env:CARGO_PACKAGER_SIGN_PRIVATE_KEY = $env:UPDATE_SIGNING_KEY
+            $env:CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD = "$env:UPDATE_SIGNING_KEY_PASSWORD"
+            cargo packager signer sign $exe
+            if ($LASTEXITCODE -ne 0) { throw "signing the update failed" }
           }
       - uses: actions/upload-artifact@v4
         with:
@@ -114,6 +128,8 @@ jobs:
           path: |
             target/packages/*.dmg
             target/packages/*.exe
+            target/packages/*.app.tar.gz
+            target/packages/*.sig
           if-no-files-found: error
 
   release:
@@ -124,17 +140,43 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Only for packaging/update-key.pub (are updates switched on?).
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      # latest.json tells installed apps about this release (src/update.rs).
+      # Apps only see it once the release is published.
+      - name: Update manifest
+        shell: bash
+        run: |
+          cd dist
+          tag="$GITHUB_REF_NAME"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          mac=$(ls *.app.tar.gz 2>/dev/null | head -1)
+          win=$(ls *-setup.exe | head -1)
+          if [ -z "$mac" ] || [ ! -f "$mac.sig" ] || [ ! -f "$win.sig" ]; then
+            if [ -s ../packaging/update-key.pub ]; then
+              echo "::error::Update files aren't signed: set the UPDATE_SIGNING_KEY secret (packaging/README.md, Updates)"
+              exit 1
+            fi
+            echo "::warning::No update key yet: this release won't be offered as an update"
+            exit 0
+          fi
+          jq -n --arg version "${tag#v}" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg mac_url "$base/$mac" --arg mac_sig "$(cat "$mac.sig")" \
+            --arg win_url "$base/$win" --arg win_sig "$(cat "$win.sig")" \
+            '{version: $version, pub_date: $date, platforms: {
+                "macos-aarch64": {url: $mac_url, signature: $mac_sig, format: "app"},
+                "windows-x86_64": {url: $win_url, signature: $win_sig, format: "nsis"}}}' > latest.json
+          cat latest.json
       # A draft: check it, add notes if you like, then press Publish.
       - uses: softprops/action-gh-release@v2
         with:
           name: Jury Replay ${{ github.ref_name }}
           draft: true
           generate_release_notes: true
-          files: |
-            dist/*.dmg
-            dist/*.exe
+          # Installers, update files and their signatures, latest.json.
+          files: dist/*
           fail_on_unmatched_files: true
