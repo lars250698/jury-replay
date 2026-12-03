@@ -144,8 +144,11 @@ impl Health {
             h.queue_drops = s.queue_dropped.load(Ordering::Relaxed);
             h.source_drops = s.source_dropped.load(Ordering::Relaxed);
             h.encode_errors = s.encode_errors.load(Ordering::Relaxed);
-            h.buffer_s = rs.span().as_secs_f64();
-            h.window_s = input.ring.window().as_secs_f64();
+            // In the operator's terms: the headroom recorded on top of the
+            // set length doesn't count.
+            let headroom = playback::BUFFER_HEADROOM.as_secs_f64();
+            h.window_s = (input.ring.window().as_secs_f64() - headroom).max(0.0);
+            h.buffer_s = rs.span().as_secs_f64().min(h.window_s);
             h.buffer_mb = rs.bytes_used as f64 / 1_048_576.0;
             h.capacity_mb = rs.capacity_bytes as f64 / 1_048_576.0;
             h.cache_mb = cache.bytes as f64 / 1_048_576.0;

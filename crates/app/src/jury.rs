@@ -337,8 +337,17 @@ pub fn label_step(window: Duration) -> u64 {
     [5, 10, 15, 30, 60, 120, 300, 600].into_iter().find(|s| w / s <= 6).unwrap_or(600)
 }
 
+/// The newest frame counts as "now" on the timeline when it is this recent.
+const LIVE_SNAP_US: i64 = 500_000;
+
 /// Timeline over the whole buffer window, "now" on the right. Click or drag
 /// anywhere on it to pick a moment.
+///
+/// It spans the buffer length the operator set. A little more is recorded
+/// ([`playback::BUFFER_HEADROOM`]), so the footage the playhead can reach
+/// (from the oldest frame plus [`playback::OLDEST_MARGIN_US`]) fills all of
+/// it once the buffer is full, and the playhead at the oldest footage sits at
+/// the left edge.
 fn timeline(ui: &mut egui::Ui, v: &View, window: Duration, width: f32, out: &mut Vec<JuryAction>) {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, DOCK_ROW), Sense::click_and_drag());
     let painter = ui.painter_at(rect);
@@ -347,7 +356,14 @@ fn timeline(ui: &mut egui::Ui, v: &View, window: Duration, width: f32, out: &mut
     let ts = TimeScale { left_us: v.now - window.as_micros() as i64, right_us: v.now, x0: track.left(), x1: track.right() };
     painter.rect_filled(track, 6.0, PANEL);
     if let (Some(o), Some(n)) = (v.bounds.oldest, v.bounds.newest) {
-        let rec = Rect::from_x_y_ranges(ts.x_of(o)..=ts.x_of(n), track.y_range());
+        // Once full, the reachable footage starts about half a second before
+        // the left end (the headroom), so the bar stays put at the edge while
+        // the oldest frame wobbles as frames come and go.
+        let x0 = ts.x_of(o + playback::OLDEST_MARGIN_US);
+        // While recording, the newest frame lags the clock by up to a frame
+        // or so, which would make the right end flicker: it counts as now.
+        let x1 = if v.now - n < LIVE_SNAP_US { track.right() } else { ts.x_of(n) };
+        let rec = Rect::from_x_y_ranges(x0..=x1.max(x0), track.y_range());
         painter.rect_filled(rec, 6.0, Color32::from_gray(70));
     }
     // Labels: −1:00 … now.

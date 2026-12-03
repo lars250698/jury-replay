@@ -317,7 +317,9 @@ impl eframe::App for ReplayApp {
         }
 
         let v = self.pipeline.engine.tick();
-        if v.mode == Mode::Playing {
+        // Away from live the timeline moves with the clock (a paused marker
+        // drifts left as time goes on): draw every frame so it glides.
+        if v.mode != Mode::Live {
             ctx.request_repaint();
         }
         if self.dev {

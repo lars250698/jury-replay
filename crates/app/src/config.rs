@@ -54,6 +54,9 @@ pub struct ControlsConfig {
     pub slow_rate: f64,
     /// Return to live when playback reaches the live edge.
     pub live_at_edge: bool,
+    /// Return to live when the footage on screen drops out of the buffer
+    /// (off: playback goes on from the oldest footage).
+    pub live_at_oldest: bool,
     /// Return to live after this many seconds without input; 0 = never.
     pub idle_live_seconds: f64,
 }
@@ -104,7 +107,7 @@ impl Default for BufferConfig {
 
 impl Default for ControlsConfig {
     fn default() -> Self {
-        ControlsConfig { back_seconds: 5.0, slow_rate: 0.5, live_at_edge: true, idle_live_seconds: 0.0 }
+        ControlsConfig { back_seconds: 5.0, slow_rate: 0.5, live_at_edge: true, live_at_oldest: true, idle_live_seconds: 0.0 }
     }
 }
 
@@ -146,8 +149,15 @@ impl Config {
         self.inputs.iter().filter(|s| s.enabled && !s.source.is_empty()).collect()
     }
 
+    /// The buffer length the operator set: what the timeline shows.
     pub fn window(&self) -> Duration {
         Duration::from_secs_f64(self.buffer.seconds)
+    }
+
+    /// What is actually recorded: the set length plus a little headroom, so
+    /// all of the timeline can be reached ([`playback::BUFFER_HEADROOM`]).
+    pub fn recorded_window(&self) -> Duration {
+        self.window() + playback::BUFFER_HEADROOM
     }
 
     pub fn idle_live(&self) -> Option<Duration> {
@@ -159,6 +169,7 @@ impl Config {
             back_step: Duration::from_secs_f64(self.controls.back_seconds),
             slow_rate: self.controls.slow_rate,
             auto_live: self.controls.live_at_edge,
+            live_at_oldest: self.controls.live_at_oldest,
         }
     }
 

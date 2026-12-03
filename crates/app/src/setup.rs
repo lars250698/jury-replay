@@ -454,7 +454,7 @@ impl Setup {
         ui.label(RichText::new(tr("Higher quality uses more memory per second of footage. 85 is the tested default.")).weak());
         ui.add_space(10.0);
         ui.label(RichText::new(tr("Memory estimate")).strong());
-        let window = Duration::from_secs_f64(b.seconds);
+        let window = Duration::from_secs_f64(b.seconds) + playback::BUFFER_HEADROOM;
         // The figures recording and playback really use (see pipeline.rs).
         let rec = recorder::RecorderConfig::default();
         let cache_mb = playback::EngineConfig::default().cache_bytes_per_input as f64 / 1_048_576.0;
@@ -525,6 +525,13 @@ impl Setup {
             ui.end_row();
             ui.label(tr("At the live edge"));
             ui.checkbox(&mut c.live_at_edge, tr("Return to live when playback catches up"));
+            ui.end_row();
+            ui.label(tr("At the oldest footage"));
+            ui.vertical(|ui| {
+                ui.set_max_width(360.0);
+                ui.checkbox(&mut c.live_at_oldest, tr("Return to live when the picture drops out of the buffer"));
+                ui.add(egui::Label::new(RichText::new(tr("Off: playback goes on from the oldest footage.")).weak()).wrap());
+            });
             ui.end_row();
             ui.label(tr("When idle"));
             ui.horizontal(|ui| {

@@ -35,7 +35,7 @@ impl Pipeline {
                 InputConfig { label: label(cfg, i), source }
             })
             .collect();
-        let rcfg = RecorderConfig { window: cfg.window(), jpeg_quality: cfg.buffer.jpeg_quality, ..Default::default() };
+        let rcfg = RecorderConfig { window: cfg.recorded_window(), jpeg_quality: cfg.buffer.jpeg_quality, ..Default::default() };
         let (recorder, failed) = Recorder::start_each(&rcfg, inputs, ndi);
         let mut errors = vec![None; cfg.inputs.len()];
         let mut slots = Vec::new();

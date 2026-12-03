@@ -78,7 +78,8 @@ fn every_angle_shows_the_same_moment_at_mixed_frame_rates() {
         rng ^= rng << 13;
         rng ^= rng >> 7;
         rng ^= rng << 17;
-        let pos = T0 + 50 * MS + (rng % 3_900_000) as i64;
+        // Not within the first half second: the playhead stays that far inside.
+        let pos = T0 + 550 * MS + (rng % 3_400_000) as i64;
         e.act_at(Action::Seek(pos), T0);
         let rs = rings_of(&e);
         let v = wait(&mut e, T0, "all tiles at the playhead", |v| in_sync(&rs, v, pos));

@@ -58,6 +58,9 @@ Spulen.
 4. Zum Schluss **Live** drücken.
 
 Holt die Wiedergabe die Gegenwart ein, wechselt sie von selbst zu **Live**.
+Das passiert auch, wenn ein Bild so lange angehalten bleibt, dass seine
+Aufnahmen aus der Aufzeichnung fallen (mit den Standardeinstellungen nach
+etwa einer Minute).
 
 ![Eine Kamera vergrößert in der Wiederholung](images/enlarged-de.jpg)
 
@@ -200,6 +203,10 @@ Auch diese Änderungen starten beim Übernehmen die Aufnahme neu.
 - **Zeitlupen-Tempo:** 0,25×, 0,5× oder 0,75×.
 - **Am Live-Ende:** zu Live wechseln, wenn die Wiedergabe aufholt
   (standardmäßig an).
+- **Bei den ältesten Aufnahmen:** zu Live wechseln, wenn ein Bild so lange
+  angehalten (oder in Zeitlupe) bleibt, dass es aus dem Puffer fällt
+  (standardmäßig an). Ist es aus, läuft die Wiedergabe in normalem Tempo
+  ab den ältesten verbliebenen Aufnahmen weiter.
 - **Ohne Bedienung:** nach einer Zeit ohne Eingabe zu Live wechseln
   (standardmäßig aus).
 - **Tasten:** eine Taste anklicken, um sie zu entfernen; auf **Taste

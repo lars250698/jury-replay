@@ -20,13 +20,18 @@ pub struct PlayheadConfig {
     pub back_step: Duration,
     /// Speed while slow motion is on (0.5 = half speed).
     pub slow_rate: f64,
-    /// Return to Live when playback reaches the live edge.
+    /// Return to Live when playback reaches the live edge (off: it holds
+    /// there).
     pub auto_live: bool,
+    /// Return to Live when the footage on screen ages out of the buffer
+    /// (paused, or in slow motion, for longer than the buffer holds). Off:
+    /// playback goes on at 1× from the oldest footage.
+    pub live_at_oldest: bool,
 }
 
 impl Default for PlayheadConfig {
     fn default() -> Self {
-        PlayheadConfig { back_step: Duration::from_secs(5), slow_rate: 0.5, auto_live: true }
+        PlayheadConfig { back_step: Duration::from_secs(5), slow_rate: 0.5, auto_live: true, live_at_oldest: true }
     }
 }
 
@@ -39,9 +44,24 @@ pub struct Bounds {
     pub newest: Option<i64>,
 }
 
+/// The playhead stays at least this far inside the oldest footage (when
+/// there is that much), so the frame it shows isn't dropped from the buffer
+/// before it has been decoded and shown.
+pub const OLDEST_MARGIN_US: i64 = 500_000;
+
+/// Recorded on top of the buffer length the operator sets, so the footage
+/// the playhead can reach (all but [`OLDEST_MARGIN_US`] of it, less a
+/// camera's sync delay) still covers the whole length shown on the timeline.
+pub const BUFFER_HEADROOM: std::time::Duration = std::time::Duration::from_secs(1);
+
 impl Bounds {
+    /// Nearest position that has footage, [`OLDEST_MARGIN_US`] inside the
+    /// oldest frame.
     fn clamp(&self, pts: i64) -> i64 {
         let mut p = pts;
+        if let Some(o) = self.oldest {
+            p = p.max(o + OLDEST_MARGIN_US);
+        }
         if let Some(n) = self.newest {
             p = p.min(n);
         }
@@ -149,7 +169,11 @@ impl Playhead {
     }
 
     /// Call once per displayed frame. Keeps the position inside the stored
-    /// footage, and returns to Live when playback reaches the live edge.
+    /// footage. At the live edge playback returns to Live (with `auto_live`)
+    /// or holds there. When the footage it shows ages out of the buffer
+    /// (paused, or in slow motion, for longer than the buffer holds), it
+    /// returns to Live (with `live_at_oldest`) or plays on at 1× from the
+    /// oldest footage, which then keeps pace with the buffer.
     pub fn update(&mut self, now: i64, b: Bounds) {
         let Some(p) = self.position(now) else { return };
         // Slower than real time never catches up with live (it would only
@@ -162,10 +186,21 @@ impl Playhead {
             self.go_live();
             return;
         }
+        if b.oldest.is_some_and(|o| p < o) {
+            if self.cfg.live_at_oldest {
+                self.go_live();
+            } else {
+                self.slow = false;
+                self.set(Mode::Playing, b.clamp(p), now);
+            }
+            return;
+        }
+        // Ran past the live edge with auto-live off (or in slow motion
+        // between two frames): hold at the newest frame. (Never pushed
+        // forward from the old end: a paused picture stays put until its
+        // footage is gone, see above.)
         let c = b.clamp(p);
-        if c != p {
-            // Footage aged out under us (or playback ran past the end with
-            // auto-live off): hold on to the nearest frame that still exists.
+        if c < p {
             self.anchor_pts = c;
             self.anchor_now = now;
         }
@@ -208,11 +243,12 @@ mod tests {
         for _ in 0..5 {
             ph.back(102 * S, 0, b);
         }
-        assert_eq!(ph.position(102 * S), Some(80 * S), "never before the oldest frame");
+        let first = 80 * S + OLDEST_MARGIN_US;
+        assert_eq!(ph.position(102 * S), Some(first), "never before the oldest frame (and a little inside it)");
         // Back while playing pauses.
         ph.play_pause(102 * S, 0, b);
         ph.back(104 * S, 0, b);
-        assert_eq!((ph.mode(), ph.position(110 * S)), (Mode::Paused, Some(80 * S)));
+        assert_eq!((ph.mode(), ph.position(110 * S)), (Mode::Paused, Some(first)));
     }
 
     #[test]
@@ -274,12 +310,57 @@ mod tests {
     }
 
     #[test]
-    fn position_follows_footage_aging_out() {
+    fn a_paused_picture_stays_until_its_footage_is_gone() {
         let mut ph = Playhead::new(PlayheadConfig::default());
         ph.seek(0, 10 * S, bounds(0, 60 * S));
-        ph.update(S, bounds(15 * S, 75 * S));
-        assert_eq!(ph.position(S), Some(15 * S));
-        assert_eq!(ph.mode(), Mode::Paused);
+        // The oldest footage comes close, frame by frame: nothing moves.
+        for k in 0..10 {
+            let o = 9 * S + k * S / 10;
+            ph.update(S + k * S / 10, bounds(o, o + 60 * S));
+            assert_eq!((ph.mode(), ph.position(2 * S)), (Mode::Paused, Some(10 * S)), "oldest {o}");
+        }
+    }
+
+    #[test]
+    fn footage_aging_out_goes_live() {
+        // Independent of auto_live (the live edge).
+        let mut ph = Playhead::new(PlayheadConfig { auto_live: false, ..Default::default() });
+        ph.seek(0, 10 * S, bounds(0, 60 * S));
+        ph.update(S, bounds(10 * S + 1, 70 * S));
+        assert_eq!(ph.mode(), Mode::Live);
+        // Slow motion falls behind until its footage ages out, too.
+        let mut ph = Playhead::new(PlayheadConfig::default());
+        ph.seek(0, 10 * S, bounds(0, 60 * S));
+        ph.toggle_slow(0, 0, bounds(0, 60 * S));
+        ph.play_pause(0, 0, bounds(0, 60 * S));
+        ph.update(30 * S, bounds(26 * S, 86 * S));
+        assert_eq!(ph.mode(), Mode::Live);
+    }
+
+    #[test]
+    fn footage_aging_out_plays_on_without_auto_live() {
+        // Independent of auto_live (the live edge).
+        let cfg = PlayheadConfig { live_at_oldest: false, ..Default::default() };
+        let mut ph = Playhead::new(cfg);
+        ph.seek(0, 10 * S, bounds(0, 60 * S));
+        ph.update(S, bounds(10 * S + 1, 70 * S));
+        let start = 10 * S + 1 + OLDEST_MARGIN_US;
+        assert_eq!((ph.mode(), ph.position(S)), (Mode::Playing, Some(start)), "plays from just inside the oldest footage");
+        // At 1×, keeping pace with the buffer: no further jumps.
+        for k in 1..=100 {
+            let now = S + k * S / 10;
+            let o = 10 * S + 1 + k * S / 10;
+            ph.update(now, bounds(o, o + 60 * S));
+            assert_eq!((ph.mode(), ph.position(now)), (Mode::Playing, Some(start + k * S / 10)));
+        }
+        // Slow motion that runs out of footage plays on at 1×.
+        let mut ph = Playhead::new(cfg);
+        ph.seek(0, 10 * S, bounds(0, 60 * S));
+        ph.toggle_slow(0, 0, bounds(0, 60 * S));
+        ph.play_pause(0, 0, bounds(0, 60 * S));
+        ph.update(30 * S, bounds(26 * S, 86 * S));
+        assert_eq!((ph.mode(), ph.slow()), (Mode::Playing, false));
+        assert_eq!(ph.position(32 * S), Some(26 * S + OLDEST_MARGIN_US + 2 * S));
     }
 
     #[test]
@@ -300,7 +381,7 @@ mod tests {
         let mut ph = Playhead::new(PlayheadConfig::default());
         let b = bounds(10 * S, 20 * S);
         ph.seek(0, 5 * S, b);
-        assert_eq!(ph.position(0), Some(10 * S));
+        assert_eq!(ph.position(0), Some(10 * S + OLDEST_MARGIN_US));
         ph.seek(0, 25 * S, b);
         assert_eq!(ph.position(0), Some(20 * S));
         // No footage at all: position is kept as given.

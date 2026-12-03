@@ -54,7 +54,9 @@ scrubbing.
 4. Press **Live** when you're done.
 
 When playback catches up with the present, it goes back to **Live** by
-itself.
+itself. The same happens if a picture stays paused so long that its
+footage drops out of the recording (after about a minute with the standard
+settings).
 
 ![One camera enlarged in replay](images/enlarged.jpg)
 
@@ -185,6 +187,10 @@ Changes here also restart recording when applied.
 - **Slow motion speed:** 0.25×, 0.5× or 0.75×.
 - **At the live edge:** return to live when playback catches up (on by
   default).
+- **At the oldest footage:** return to live when a picture stays paused (or
+  in slow motion) so long that it drops out of the buffer (on by default).
+  When it's off, playback goes on at normal speed from the oldest footage
+  that is left.
 - **When idle:** return to live after a time without any input (off by
   default).
 - **Keys:** click a key to remove it; click **Add key** and press the new

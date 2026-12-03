@@ -27,7 +27,7 @@ use parking_lot::Mutex;
 use recorder::LiveFrame;
 
 pub use codec::Scale;
-pub use playhead::{Bounds, Mode, Playhead, PlayheadConfig};
+pub use playhead::{BUFFER_HEADROOM, Bounds, Mode, OLDEST_MARGIN_US, Playhead, PlayheadConfig};
 use worker::{Direction, Shared, Work};
 
 /// Inputs whose oldest frames are this close together count as having
