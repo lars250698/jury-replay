@@ -396,6 +396,12 @@ enum Icon {
     Slow,
 }
 
+/// Button label size, and the smallest it shrinks to in a narrow button.
+const LABEL_SIZE: f32 = 24.0;
+const MIN_LABEL_SIZE: f32 = 14.0;
+/// Space kept free between a button's edge and its icon or label.
+const BUTTON_PAD: f32 = 14.0;
+
 fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, keymap: &KeyMap, out: &mut Vec<JuryAction>) {
     let live = v.mode == Mode::Live;
     let playing = v.mode == Mode::Playing;
@@ -416,6 +422,17 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
     ];
     let gap = 12.0;
     let w = (ui.available_width() - gap * 3.0) / 4.0;
+    // Labels are 24 pt, smaller when a button is too narrow for its label
+    // (a small window, the settings open, a long translation). All four
+    // shrink together, so the row stays even.
+    let label_size = {
+        let room = w - 2.0 * BUTTON_PAD - (28.0 + 12.0);
+        let widest = specs
+            .iter()
+            .map(|s| ui.painter().layout_no_wrap(s.2.to_owned(), fonts::strong(LABEL_SIZE), TEXT).size().x)
+            .fold(0.0_f32, f32::max);
+        if widest > room { (LABEL_SIZE * room / widest).max(MIN_LABEL_SIZE) } else { LABEL_SIZE }
+    };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (n, (command, icon, label, accent, on)) in specs.into_iter().enumerate() {
@@ -442,7 +459,7 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
             }
             let idle_icon = if matches!(icon, Icon::Live) { LIVE_RED } else { accent };
             let icon_color = idle_icon.lerp_to_gamma(on_fg, lit);
-            let galley = p.layout_no_wrap(label.to_owned(), fonts::strong(24.0), fg);
+            let galley = p.layout_no_wrap(label.to_owned(), fonts::strong(label_size), fg);
             let content_w = 28.0 + 12.0 + galley.size().x;
             let left = rect.center().x - content_w / 2.0;
             let cy = rect.top() + 26.0;
