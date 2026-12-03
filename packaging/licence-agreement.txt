@@ -1,14 +1,23 @@
 JURY REPLAY - LICENCE AGREEMENT
 
-Jury Replay, copyright (C) 2026 Lars Eppinger. All rights reserved.
+Jury Replay, copyright (C) 2026 Lars Eppinger.
 
 By installing or using Jury Replay you agree to this agreement. If you
 don't agree, don't install or use it.
 
 
-1. USE
+1. JURY REPLAY
 
-You may install and use Jury Replay on your own computers.
+Jury Replay itself is free software under the MIT licence: you may use,
+copy, change and pass it on, also for money, as long as the copyright
+notice and the licence go along. The full licence text and the source
+code: https://github.com/lars250698/jury-replay
+
+The NDI software included with Jury Replay is not covered by the MIT
+licence; section 3 applies to it. Other open-source software included
+with Jury Replay is listed, with its licences, in THIRD-PARTY-NOTICES.txt
+(next to the program on Windows, inside the app under Contents/Resources
+on macOS).
 
 
 2. NO WARRANTY, NO LIABILITY

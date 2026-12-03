@@ -36,7 +36,9 @@ built.
 
 ## By hand
 
-Once: `cargo install cargo-packager --locked`.
+Once: `cargo install cargo-packager --locked` and
+`cargo install cargo-about --locked --features cli` (for the third-party
+notices).
 
 Both need the NDI 6 SDK installed
 (https://ndi.video/for-developers/ndi-sdk/): its library goes into the
@@ -55,11 +57,15 @@ Writes `target/packages/Jury Replay.app` (with the NDI library in
 
 ```powershell
 packaging\stage-ndi.ps1
+bash packaging/third-party-notices.sh
 cargo packager --release -p app -f nsis
 ```
 
 `stage-ndi.ps1` copies the NDI library from the SDK into `target\ndi\`;
 without it the installer would be built without NDI.
+`third-party-notices.sh` writes the third-party notices into
+`target\notices\` (see below); run it with Git's bash (`bash` in
+PowerShell can be WSL's). `package-macos.sh` runs it by itself.
 
 Writes `target\packages\Jury Replay_<version>_x64-setup.exe`. The installer
 installs for the current user (no administrator rights), in English or
@@ -156,6 +162,26 @@ To sign:
 - **Windows:** with a code-signing certificate, sign the `.exe` with
   `signtool sign /fd sha256 /tr <timestamp-url> /td sha256 …`, or set
   cargo-packager's `windows.signing-command`.
+
+## Third-party notices
+
+The app contains other people's code: libjpeg-turbo and some 300 Rust
+libraries. Their licences ask for their copyright notices to go along with
+the program, so both installers carry `THIRD-PARTY-NOTICES.txt` (next to
+the exe on Windows, in `Contents/Resources` on macOS).
+
+`packaging/third-party-notices.sh` writes it on every packaging run, so it
+follows the dependencies by itself:
+
+- the Rust libraries come from cargo-about: `about.toml` lists the accepted
+  licences (a dependency under any other licence stops the build until it's
+  checked and added) and `packaging/third-party-notices.hbs` is the layout;
+- libjpeg-turbo is C, so cargo-about doesn't see it: its licence is in
+  `packaging/licences/libjpeg-turbo.txt`. Check it when Homebrew's or
+  turbojpeg-sys's libjpeg-turbo gets a new major version.
+
+NDI isn't in there: its own licence file ships next to the library, and the
+licence agreement covers it (see above).
 
 ## How it's put together
 

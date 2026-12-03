@@ -237,4 +237,8 @@ The recording itself lives only in memory; nothing is written to disk.
 ---
 
 NDI® is a registered trademark of Vizrt NDI AB. Jury Replay includes the
-NDI runtime; more about NDI at [ndi.video](https://ndi.video).
+NDI runtime; more about NDI at [ndi.video](https://ndi.video). Jury Replay
+is free software under the MIT licence. The licences of the other software
+inside it are in `THIRD-PARTY-NOTICES.txt`: next to the program on Windows,
+inside the app on macOS (right-click the app → Show Package Contents →
+Contents → Resources).

@@ -59,7 +59,9 @@ license-file = "../../packaging/licence-agreement.txt"
 # Windows: the NDI library and its licences go next to the exe; stage them
 # first with packaging/stage-ndi.ps1 (macOS: package-macos.sh puts them in
 # Contents/Frameworks itself, so target/ndi stays empty there).
-resources = ["../../packaging/licence-agreement.txt", "../../target/ndi/*"]
+# The third-party notices: write them first with
+# packaging/third-party-notices.sh (package-macos.sh does it itself).
+resources = ["../../packaging/licence-agreement.txt", "../../target/ndi/*", "../../target/notices/*"]
 
 [package.metadata.packager.macos]
 minimum-system-version = "13.0"

@@ -113,7 +113,17 @@ Installers, releases, signing and updates: [packaging/README.md](packaging/READM
 
 ## Licence
 
-The installers include the NDI runtime under the terms of the NDI SDK
-licence; see the [licence agreement](packaging/licence-agreement.txt).
+Jury Replay is under the [MIT licence](LICENSE): use, change and pass it on
+as you like.
+
+That covers this repository's code, not NDI. The installers include the NDI
+runtime under the terms of the NDI SDK licence; see the
+[licence agreement](packaging/licence-agreement.txt). Building from source
+needs the NDI SDK, which comes with its own licence; if you distribute your
+own build, its terms apply to you. The licences of the other libraries
+inside the app go into the installers as third-party notices
+(`packaging/third-party-notices.sh`). The NDI declarations in
+`crates/ndi/src/sys.rs` are taken from the NDI SDK headers, which Vizrt NDI AB
+publishes under the MIT licence (notice in that file).
 NDI® is a registered trademark of Vizrt NDI AB. More about NDI at
 [ndi.video](https://ndi.video).

@@ -3,7 +3,9 @@
 #
 #   packaging/package-macos.sh
 #
-# Needs: cargo-packager (cargo install cargo-packager --locked), Homebrew's
+# Needs: cargo-packager (cargo install cargo-packager --locked), cargo-about
+# for the third-party notices (cargo install cargo-about --locked --features
+# cli), Homebrew's
 # jpeg-turbo (linked statically, see .cargo/config.toml) and the NDI 6 SDK
 # (https://ndi.video/for-developers/ndi-sdk/), whose library goes into the
 # app; NDI_SDK_DIR overrides where it is looked for.
@@ -19,6 +21,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+packaging/third-party-notices.sh
 cargo packager --release -p app -f app
 app="target/packages/Jury Replay.app"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

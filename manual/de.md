@@ -255,4 +255,8 @@ nichts geschrieben.
 ---
 
 NDI® ist eine eingetragene Marke der Vizrt NDI AB. Jury Replay enthält die
-NDI-Laufzeit; mehr über NDI unter [ndi.video](https://ndi.video).
+NDI-Laufzeit; mehr über NDI unter [ndi.video](https://ndi.video). Jury Replay
+ist freie Software unter der MIT-Lizenz. Die Lizenzen der übrigen Software
+darin stehen in `THIRD-PARTY-NOTICES.txt`: unter Windows neben dem
+Programm, unter macOS im App-Paket (Rechtsklick auf die App → Paketinhalt
+zeigen → Contents → Resources).
