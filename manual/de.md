@@ -18,6 +18,8 @@ Die Anleitung hat zwei Teile:
 
 ### Der Bildschirm
 
+![Der Jury-Bildschirm: vier Kameras live, die Zeitleiste und die vier Knöpfe](images/live-de.jpg)
+
 - **Oben:** die Kameras, alle vier im 2×2-Raster oder eine vergrößert. Sie
   nehmen so viel vom Bildschirm ein wie möglich. Eine vergrößerte Kamera
   wächst aus ihrem Platz im Raster heraus (und kehrt dorthin zurück), so
@@ -45,6 +47,8 @@ Die Anleitung hat zwei Teile:
 Alle Kameras zeigen immer denselben Moment, auch in Zeitlupe und beim
 Spulen.
 
+![Wiederholung, angehalten 21 Sekunden hinter Live: gelbe Anzeige und gelber Rahmen](images/replay-de.jpg)
+
 ### Einen Versuch noch einmal ansehen — der übliche Ablauf
 
 1. **Zurück** drücken (ein- oder zweimal), bis der Versuch beginnt.
@@ -54,6 +58,8 @@ Spulen.
 4. Zum Schluss **Live** drücken.
 
 Holt die Wiedergabe die Gegenwart ein, wechselt sie von selbst zu **Live**.
+
+![Eine Kamera vergrößert in der Wiederholung](images/enlarged-de.jpg)
 
 ### Weitere Bedienung
 
@@ -142,6 +148,8 @@ gibt es nur eine kurze Pause, dann geht es weiter.
 
 Die Einstellungen öffnen sich rechts; die Jury-Ansicht links bleibt
 bedienbar. Änderungen werden mit **Fertig** gespeichert.
+
+![Die Einstellungen rechts, die Jury-Ansicht links bleibt bedienbar](images/settings-de.jpg)
 
 ### Eingänge
 

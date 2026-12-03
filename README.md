@@ -1,0 +1,119 @@
+<p align="center">
+  <img src="packaging/icons/icon-128.png" width="96" alt="">
+</p>
+
+# Jury Replay
+
+Instant replay for the jury at powerlifting meets. Jury Replay records up to
+four camera feeds from vMix (or any other NDI® source) and lets the jury look
+back at a lift: pause, jump back, play in slow motion, step frame by frame and
+enlarge one camera, with every angle always showing the same moment.
+Recording never stops while the jury watches.
+
+It's made for juries, not video operators: four large buttons, a timeline,
+and the mouse wheel to scrub. Everything else stays out of the way in the
+settings.
+
+![The jury screen: four cameras live, the timeline and the four buttons](manual/images/live.jpg)
+
+<table>
+  <tr>
+    <td><img src="manual/images/replay.jpg" alt="Replay, paused behind live"></td>
+    <td><img src="manual/images/enlarged.jpg" alt="One camera enlarged"></td>
+    <td><img src="manual/images/settings.jpg" alt="The settings next to the jury screen"></td>
+  </tr>
+  <tr>
+    <td align="center">Replay: paused, 33 s behind live</td>
+    <td align="center">One camera enlarged</td>
+    <td align="center">Settings beside the jury screen</td>
+  </tr>
+</table>
+
+## Features
+
+- Up to four NDI cameras in a 2×2 grid; click one to enlarge it.
+- **Live**, **Back 5 s**, **Play/Pause** and **Slow motion** as big buttons,
+  each with a keyboard key; frame steps, a clickable timeline and the mouse
+  wheel as a jog wheel.
+- All cameras stay in sync, also in slow motion and while scrubbing; a
+  per-camera offset lines up cameras with different delays.
+- The recording lives in memory only (a ring buffer of the most recent
+  footage, one minute by default); nothing is written to disk.
+- Built to run unattended for a whole meet: keeps the screen awake,
+  reconnects lost cameras by itself and restarts after a crash.
+- English and German.
+- Updates itself from GitHub Releases, only when the operator says so.
+
+## Download
+
+Installers for macOS (Apple Silicon, macOS 13 or later) and Windows (64-bit)
+are on the [Releases](../../releases) page. NDI comes with the app; nothing
+else needs to be installed.
+
+The manual explains everything from installing to troubleshooting:
+[English](manual/en.md) · [Deutsch](manual/de.md).
+
+## Building from source
+
+You need Rust (stable, edition 2024) and the
+[NDI 6 SDK](https://ndi.video/for-developers/ndi-sdk/), plus:
+
+- **macOS:** Homebrew's `jpeg-turbo` and `pkgconf`
+  ```bash
+  brew install jpeg-turbo pkgconf
+  ```
+- **Windows:** Rust with the MSVC toolchain, CMake and NASM on the `PATH`.
+
+Then run the app in a window:
+
+```bash
+cargo run --release -p app -- --windowed
+```
+
+No cameras at hand? Use generated test cameras:
+
+```bash
+cargo run --release -p app -- --windowed --synthetic
+```
+
+or send four test feeds over NDI from a second terminal:
+
+```bash
+cargo run --release -p ndi-testsrc
+```
+
+and pick them in the settings like real cameras, or start the app with
+`--ndi-auto "JR Test"`.
+
+`--help` lists all options. Checks, as CI runs them:
+
+```bash
+cargo clippy --workspace --all-targets --release -- -D warnings
+```
+
+```bash
+cargo test --workspace --release
+```
+
+## How it's built
+
+| Crate | What it does |
+|---|---|
+| `app` | The program: jury screen, settings, packaging (egui with wgpu) |
+| `ndi` | Minimal NDI 6 bindings; loads the NDI library at run time |
+| `recorder` | Ingest: NDI receivers → JPEG encoder threads → ring buffers |
+| `buffer` | Ring buffer of encoded frames with time- and size-based eviction |
+| `codec` | JPEG encoding and decoding (libjpeg-turbo) |
+| `playback` | Shared playhead, decode workers with cache, live path |
+| `testsrc` | Synthetic camera scenes for tests and the test sender |
+| `ndi-testsrc` | Sends synthetic camera feeds as NDI sources |
+| `bench` | Encode/decode throughput benchmark |
+
+Installers, releases, signing and updates: [packaging/README.md](packaging/README.md).
+
+## Licence
+
+The installers include the NDI runtime under the terms of the NDI SDK
+licence; see the [licence agreement](packaging/licence-agreement.txt).
+NDI® is a registered trademark of Vizrt NDI AB. More about NDI at
+[ndi.video](https://ndi.video).

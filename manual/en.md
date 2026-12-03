@@ -17,6 +17,8 @@ This manual has two parts:
 
 ### The screen
 
+![The jury screen: four cameras live, the timeline and the four buttons](images/live.jpg)
+
 - **Top:** the cameras, all four in a 2×2 grid, or one enlarged. They take
   up as much of the screen as possible. An enlarged camera grows out of its
   place in the grid (and shrinks back into it), so you always see which one
@@ -41,6 +43,8 @@ This manual has two parts:
 Every camera always shows the same moment, also in slow motion and while
 scrubbing.
 
+![Replay, paused 33 seconds behind live: amber label and frame](images/replay.jpg)
+
 ### Looking at a lift again — the usual way
 
 1. Press **Back** (once or twice) to get to the start of the lift.
@@ -51,6 +55,8 @@ scrubbing.
 
 When playback catches up with the present, it goes back to **Live** by
 itself.
+
+![One camera enlarged in replay](images/enlarged.jpg)
 
 ### More controls
 
@@ -132,6 +138,8 @@ pause before you can try again.
 
 The settings panel opens on the right; the jury screen stays usable on the
 left. Changes are saved when you press **Done**.
+
+![The settings panel on the right, the jury screen still usable on the left](images/settings.jpg)
 
 ### Inputs
 

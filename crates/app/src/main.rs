@@ -3,8 +3,8 @@
 //! Jury Replay: records up to four NDI cameras and lets the jury pause,
 //! go back, play in slow motion and step frames on all angles at once.
 //!
-//! Settings live in a config file and are changed with the Settings button
-//! (top right; optionally behind a PIN). On the first start they open by
+//! Settings live in a config file and are changed with the gear (bottom
+//! right; optionally behind a PIN). On the first start they open by
 //! themselves.
 //!
 //! Options (mostly for development):

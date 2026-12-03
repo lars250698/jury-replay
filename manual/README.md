@@ -16,3 +16,8 @@ for section, so a change goes into the same place in each.
   from `crates/app/src/keys.rs`.
 - The manual is for the people at the meet. Developer details (command-line
   flags, test tools, internals) belong in `docs/`.
+- Screenshots live in `images/` (`-de` for the German manual). Retake them
+  when the screen they show changes: windowed (`--windowed`), test cameras
+  labelled Front, Side left, Side right and Overhead, the window sized so
+  the cameras fill it (about 1450×990 points), no Diagnostics tab (it shows
+  local paths).
