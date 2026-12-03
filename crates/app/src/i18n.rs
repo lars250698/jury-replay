@@ -160,6 +160,7 @@ fn german(en: &str) -> Option<&'static str> {
         "Click to enlarge" => "Zum Vergrößern anklicken",
         "now" => "jetzt",
         "Back {} s" => "{} s zurück",
+        "Forward {} s" => "{} s vor",
         "Slow motion {}×" => "Zeitlupe {}×",
         "Live" => "Live",
         "Pause" => "Pause",
@@ -167,6 +168,7 @@ fn german(en: &str) -> Option<&'static str> {
 
         // Actions and keys
         "Back" => "Zurück",
+        "Forward" => "Vor",
         "Play / pause" => "Abspielen / Pause",
         "Slow motion on/off" => "Zeitlupe an/aus",
         "Step one frame back" => "Ein Bild zurück",
@@ -276,7 +278,7 @@ fn german(en: &str) -> Option<&'static str> {
         "This program uses {} GB right now." => "Dieses Programm belegt gerade {} GB.",
 
         // Controls tab
-        "Back jumps" => "Zurück springt",
+        "Jump back / forward" => "Sprung zurück / vor",
         "Slow motion speed" => "Zeitlupen-Tempo",
         "At the live edge" => "Am Live-Ende",
         "Return to live when playback catches up" => "Zu Live wechseln, wenn die Wiedergabe aufholt",

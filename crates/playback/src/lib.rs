@@ -64,6 +64,8 @@ impl Picture {
 pub enum Action {
     Live,
     Back,
+    /// Jump forward by the back step (the mirror of `Back`).
+    Forward,
     PlayPause,
     ToggleSlow,
     /// Step frames (negative = back) on the focused camera, or the fastest one.
@@ -270,6 +272,7 @@ impl Engine {
         match a {
             Action::Live => ph.go_live(),
             Action::Back => ph.back(now, live_pts, b),
+            Action::Forward => ph.forward(now, b),
             Action::PlayPause => ph.play_pause(now, live_pts, b),
             Action::ToggleSlow => ph.toggle_slow(now, live_pts, b),
             Action::Seek(pts) => ph.seek(now, pts, b),

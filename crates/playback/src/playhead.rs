@@ -16,7 +16,7 @@ pub enum Mode {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayheadConfig {
-    /// How far "Back" jumps.
+    /// How far "Back" and "Forward" jump.
     pub back_step: Duration,
     /// Speed while slow motion is on (0.5 = half speed).
     pub slow_rate: f64,
@@ -155,6 +155,19 @@ impl Playhead {
         }
         let p = self.here(now, live_pts) - self.cfg.back_step.as_micros() as i64;
         self.set(Mode::Paused, b.clamp(p), now);
+    }
+
+    /// Pause and jump `back_step` forward. Nothing ahead while live. A jump
+    /// that reaches the live edge returns to Live (with `auto_live`) or
+    /// pauses on the newest frame.
+    pub fn forward(&mut self, now: i64, b: Bounds) {
+        let Some(p) = self.position(now) else { return };
+        let to = p + self.cfg.back_step.as_micros() as i64;
+        if self.cfg.auto_live && b.newest.is_some_and(|n| to >= n) {
+            self.go_live();
+            return;
+        }
+        self.set(Mode::Paused, b.clamp(to), now);
     }
 
     /// Slow motion on/off. Stays set across modes; while playing it takes
@@ -444,5 +457,32 @@ mod tests {
         // Live is never at the oldest end.
         ph.go_live();
         assert!(!ph.at_oldest(later, b));
+    }
+
+    #[test]
+    fn forward_jumps_ahead_and_reaches_live() {
+        let b = Bounds { oldest: Some(10 * S), newest: Some(70 * S) };
+        let mut ph = Playhead::new(PlayheadConfig::default());
+        ph.forward(0, b);
+        assert_eq!(ph.mode(), Mode::Live, "nothing ahead while live");
+        // Playing at 50 s: pauses 5 s later in the footage.
+        ph.seek(0, 50 * S, b);
+        ph.play_pause(0, 70 * S, b);
+        ph.forward(S, b);
+        assert_eq!((ph.mode(), ph.position(S)), (Mode::Paused, Some(56 * S)));
+        // Into the live edge: back to live.
+        ph.seek(S, 66 * S, b);
+        ph.forward(S, b);
+        assert_eq!(ph.mode(), Mode::Live);
+        // Without auto-live it holds on the newest frame.
+        let mut hold = Playhead::new(PlayheadConfig { auto_live: false, ..PlayheadConfig::default() });
+        hold.seek(0, 66 * S, b);
+        hold.forward(0, b);
+        assert_eq!((hold.mode(), hold.position(0)), (Mode::Paused, Some(70 * S)));
+        // It is the way out of the oldest end.
+        hold.seek(0, 0, b);
+        assert!(hold.at_oldest(0, b));
+        hold.forward(0, b);
+        assert_eq!(hold.position(0), Some(10 * S + OLDEST_MARGIN_US + 5 * S));
     }
 }

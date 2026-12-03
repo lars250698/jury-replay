@@ -17,7 +17,7 @@ This manual has two parts:
 
 ### The screen
 
-![The jury screen: four cameras live, the timeline and the four buttons](images/live.jpg)
+![The jury screen: four cameras live, the timeline and the buttons](images/live.jpg)
 
 - **Top:** the cameras, all four in a 2×2 grid, or one enlarged. They take
   up as much of the screen as possible. An enlarged camera grows out of its
@@ -31,14 +31,15 @@ This manual has two parts:
 - **Below that:** the timeline, across the whole width. The right end is
   *now*, the left end is the oldest footage that is kept (by default one
   minute).
-- **Bottom:** four large buttons. The small label under each one is its key.
+- **Bottom:** five large buttons. The small label under each one is its key.
 
-### The four buttons
+### The five buttons
 
 | Button | Key | What it does |
 |---|---|---|
 | **Live** | Enter | Back to the live picture. |
 | **Back 5 s** | ← or J | Pauses and jumps 5 seconds back. Press again to go further back. |
+| **Forward 5 s** | → | Pauses and jumps 5 seconds forward. A jump that reaches the present goes back to live (with the standard settings). Greyed out while live (nothing is ahead). |
 | **Pause / Play** | Space | Pauses, or plays on from where you are. |
 | **Slow motion 0.5×** | S | Switches slow motion on or off. Pressed while live, it plays on in slow motion from the moment on screen. Stays on until you switch it off. |
 
@@ -190,7 +191,8 @@ Changes here also restart recording when applied.
 
 ### Controls
 
-- **Back jumps:** how many seconds **Back** goes (1–30 s, default 5 s).
+- **Jump back / forward:** how many seconds **Back** and **Forward** go
+  (1–30 s, default 5 s).
 - **Slow motion speed:** 0.25×, 0.5× or 0.75×.
 - **At the live edge:** return to live when playback catches up (on by
   default).

@@ -18,7 +18,7 @@ Die Anleitung hat zwei Teile:
 
 ### Der Bildschirm
 
-![Der Jury-Bildschirm: vier Kameras live, die Zeitleiste und die vier Knöpfe](images/live-de.jpg)
+![Der Jury-Bildschirm: vier Kameras live, die Zeitleiste und die Knöpfe](images/live-de.jpg)
 
 - **Oben:** die Kameras, alle vier im 2×2-Raster oder eine vergrößert. Sie
   nehmen so viel vom Bildschirm ein wie möglich. Eine vergrößerte Kamera
@@ -33,15 +33,16 @@ Die Anleitung hat zwei Teile:
   Rechts in dieser Zeile ist das kleine Zahnrad für die Einstellungen.
 - **Darunter:** die Zeitleiste über die ganze Breite. Rechts ist *jetzt*,
   links die älteste Aufnahme, die noch da ist (standardmäßig eine Minute).
-- **Unten:** vier große Knöpfe. Die kleine Beschriftung darunter ist die
+- **Unten:** fünf große Knöpfe. Die kleine Beschriftung darunter ist die
   zugehörige Taste.
 
-### Die vier Knöpfe
+### Die fünf Knöpfe
 
 | Knopf | Taste | Was er tut |
 |---|---|---|
 | **Live** | Enter | Zurück zum Live-Bild. |
 | **5 s zurück** | ← oder J | Hält an und springt 5 Sekunden zurück. Nochmal drücken, um weiter zurückzugehen. |
+| **5 s vor** | → | Hält an und springt 5 Sekunden vor. Erreicht der Sprung die Gegenwart, geht es zurück zu Live (mit den Standardeinstellungen). Bei Live ausgegraut (es gibt nichts Späteres). |
 | **Pause / Abspielen** | Leertaste | Hält an oder spielt ab der aktuellen Stelle weiter. |
 | **Zeitlupe 0,5×** | S | Schaltet die Zeitlupe ein oder aus. Bei Live gedrückt, läuft das Bild ab dem aktuellen Moment in Zeitlupe weiter. Bleibt an, bis sie wieder ausgeschaltet wird. |
 
@@ -205,8 +206,8 @@ Auch diese Änderungen starten beim Übernehmen die Aufnahme neu.
 
 ### Bedienung
 
-- **Zurück springt:** wie viele Sekunden **Zurück** springt (1–30 s,
-  Standard 5 s).
+- **Sprung zurück / vor:** wie viele Sekunden **Zurück** und **Vor**
+  springen (1–30 s, Standard 5 s).
 - **Zeitlupen-Tempo:** 0,25×, 0,5× oder 0,75×.
 - **Am Live-Ende:** zu Live wechseln, wenn die Wiedergabe aufholt
   (standardmäßig an).

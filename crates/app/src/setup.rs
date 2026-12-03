@@ -513,7 +513,7 @@ impl Setup {
     fn controls_tab(&mut self, ui: &mut egui::Ui) {
         let c = &mut self.draft.controls;
         egui::Grid::new("controls").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-            ui.label(tr("Back jumps"));
+            ui.label(tr("Jump back / forward"));
             ui.add(seconds_value(&mut c.back_seconds, BACK_RANGE, 0.5, 1));
             ui.end_row();
             ui.label(tr("Slow motion speed"));

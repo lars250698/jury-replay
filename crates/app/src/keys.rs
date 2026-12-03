@@ -24,6 +24,7 @@ pub enum JuryAction {
 pub enum Command {
     Live,
     Back,
+    Forward,
     PlayPause,
     Slow,
     StepBack,
@@ -33,9 +34,10 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Command; 11] = [
+    pub const ALL: [Command; 12] = [
         Command::Live,
         Command::Back,
+        Command::Forward,
         Command::PlayPause,
         Command::Slow,
         Command::StepBack,
@@ -52,6 +54,7 @@ impl Command {
         match self {
             Command::Live => "live".into(),
             Command::Back => "back".into(),
+            Command::Forward => "forward".into(),
             Command::PlayPause => "play_pause".into(),
             Command::Slow => "slow_motion".into(),
             Command::StepBack => "step_back".into(),
@@ -66,6 +69,7 @@ impl Command {
         match self {
             Command::Live => tr("Live").into(),
             Command::Back => tr("Back").into(),
+            Command::Forward => tr("Forward").into(),
             Command::PlayPause => tr("Play / pause").into(),
             Command::Slow => tr("Slow motion on/off").into(),
             Command::StepBack => tr("Step one frame back").into(),
@@ -79,6 +83,7 @@ impl Command {
         match self {
             Command::Live => &[Key::Enter],
             Command::Back => &[Key::ArrowLeft, Key::J],
+            Command::Forward => &[Key::ArrowRight],
             Command::PlayPause => &[Key::Space],
             Command::Slow => &[Key::S],
             Command::StepBack => &[Key::Comma],
@@ -95,6 +100,7 @@ impl Command {
         match self {
             Command::Live => JuryAction::Engine(Action::Live),
             Command::Back => JuryAction::Engine(Action::Back),
+            Command::Forward => JuryAction::Engine(Action::Forward),
             Command::PlayPause => JuryAction::Engine(Action::PlayPause),
             Command::Slow => JuryAction::Engine(Action::ToggleSlow),
             Command::StepBack => JuryAction::Engine(Action::Step(-1)),
@@ -297,6 +303,7 @@ mod tests {
         let m = KeyMap::default();
         assert_eq!(m.label_for(Command::Live), "Enter");
         assert_eq!(m.label_for(Command::Back), "←");
+        assert_eq!(m.label_for(Command::Forward), "→");
         assert_eq!(m.label_for(Command::PlayPause), "Space");
         assert_eq!(m.label_for(Command::Slow), "S");
     }

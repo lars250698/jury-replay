@@ -10,11 +10,11 @@ back at a lift: pause, jump back, play in slow motion, step frame by frame and
 enlarge one camera, with every angle always showing the same moment.
 Recording never stops while the jury watches.
 
-It's made for juries, not video operators: four large buttons, a timeline,
+It's made for juries, not video operators: five large buttons, a timeline,
 and the mouse wheel to scrub. Everything else stays out of the way in the
 settings.
 
-![The jury screen: four cameras live, the timeline and the four buttons](manual/images/live.jpg)
+![The jury screen: four cameras live, the timeline and the buttons](manual/images/live.jpg)
 
 <table>
   <tr>
@@ -32,7 +32,7 @@ settings.
 ## Features
 
 - Up to four NDI cameras in a 2×2 grid; click one to enlarge it.
-- **Live**, **Back 5 s**, **Play/Pause** and **Slow motion** as big buttons,
+- **Live**, **Back 5 s**, **Forward 5 s**, **Play/Pause** and **Slow motion** as big buttons,
   each with a keyboard key; frame steps, a clickable timeline and the mouse
   wheel as a jog wheel.
 - All cameras stay in sync, also in slow motion and while scrubbing; a

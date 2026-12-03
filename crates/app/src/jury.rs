@@ -1,5 +1,5 @@
 //! The jury screen (DESIGN.md section 3.3): status, cameras, timeline and the
-//! four buttons. No technical figures. Everything the jury can do here is
+//! buttons. No technical figures. Everything the jury can do here is
 //! returned as [`JuryAction`]s, the same ones the keyboard produces.
 
 use std::time::Duration;
@@ -437,6 +437,7 @@ fn timeline(ui: &mut egui::Ui, v: &View, window: Duration, width: f32, out: &mut
 enum Icon {
     Live,
     Back,
+    Forward,
     Play,
     Pause,
     Slow,
@@ -452,15 +453,18 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
     let live = v.mode == Mode::Live;
     let playing = v.mode == Mode::Playing;
     let back = trf("Back {} s", &[&num_short(back_step.as_secs_f64())]);
+    let forward = trf("Forward {} s", &[&num_short(back_step.as_secs_f64())]);
     let slow = trf("Slow motion {}×", &[&num_short(slow_rate)]);
     // At the oldest end, Back, Pause and slow motion (on) would only let the
     // picture drop out of the buffer: playback ignores them, and they are
     // greyed out.
     let old = v.at_oldest;
-    let specs: [(Command, Icon, &str, Color32, bool, bool); 4] = [
+    let specs: [(Command, Icon, &str, Color32, bool, bool); 5] = [
         // (command, icon, label, accent, highlighted, enabled)
         (Command::Live, Icon::Live, tr("Live"), LIVE_RED, live, true),
         (Command::Back, Icon::Back, &back, TEXT, false, !old),
+        // Nothing is ahead of live.
+        (Command::Forward, Icon::Forward, &forward, TEXT, false, !live),
         (
             Command::PlayPause,
             if live || playing { Icon::Pause } else { Icon::Play },
@@ -472,9 +476,9 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
         (Command::Slow, Icon::Slow, &slow, REPLAY_AMBER, v.slow, !(old && !v.slow)),
     ];
     let gap = 12.0;
-    let w = (ui.available_width() - gap * 3.0) / 4.0;
+    let w = (ui.available_width() - gap * (specs.len() - 1) as f32) / specs.len() as f32;
     // Labels are 24 pt, smaller when a button is too narrow for its label
-    // (a small window, the settings open, a long translation). All four
+    // (a small window, the settings open, a long translation). All of them
     // shrink together, so the row stays even.
     let label_size = {
         let room = w - 2.0 * BUTTON_PAD - (28.0 + 12.0);
@@ -569,10 +573,24 @@ fn paint_icon(p: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
                 p.add(tri(vec![pos2(x, c.y), pos2(x + s * 0.6, c.y - s * 0.6), pos2(x + s * 0.6, c.y + s * 0.6)]));
             }
         }
+        Icon::Forward => {
+            for dx in [-0.75, 0.0] {
+                let x = c.x + dx * s;
+                p.add(tri(vec![pos2(x, c.y - s * 0.6), pos2(x + s * 0.6, c.y), pos2(x, c.y + s * 0.6)]));
+            }
+        }
         Icon::Slow => {
-            // A play triangle with a "half" bar: slow playback.
-            p.add(tri(vec![pos2(c.x - s * 0.7, c.y - s * 0.6), pos2(c.x + s * 0.3, c.y), pos2(c.x - s * 0.7, c.y + s * 0.6)]));
-            p.rect_filled(Rect::from_center_size(pos2(c.x + s * 0.6, c.y), vec2(s * 0.25, s * 1.2)), 2.0, color);
+            // The usual slow-motion sign: a play triangle in a dashed ring.
+            const DASHES: usize = 10;
+            let ring = s * 0.92;
+            let step = std::f32::consts::TAU / DASHES as f32;
+            for k in 0..DASHES {
+                // Each dash covers 60 % of its step, as a short arc.
+                let a0 = -std::f32::consts::FRAC_PI_2 + k as f32 * step;
+                let pts: Vec<Pos2> = (0..=4).map(|i| a0 + step * 0.6 * i as f32 / 4.0).map(|a| c + vec2(a.cos(), a.sin()) * ring).collect();
+                p.add(egui::epaint::PathShape::line(pts, Stroke::new(s * 0.16, color)));
+            }
+            p.add(tri(vec![pos2(c.x - s * 0.28, c.y - s * 0.42), pos2(c.x + s * 0.44, c.y), pos2(c.x - s * 0.28, c.y + s * 0.42)]));
         }
     }
 }
