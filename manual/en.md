@@ -46,10 +46,12 @@ This manual has two parts:
 Every camera always shows the same moment, also in slow motion and while
 scrubbing.
 
-At the oldest footage (the left end of the timeline), **Back**, **Pause**
-and **Slow motion** are greyed out and do nothing: going further back,
-stopping or slowing down there would only let the picture drop out of the
-recording. **Live** and **Play** still work.
+While playback runs at the oldest footage (the left end of the timeline),
+**Back**, **Pause** and **Slow motion** are greyed out and do nothing:
+going further back, stopping or slowing down there would only let the
+picture drop out of the recording. **Live** and **Forward** still work.
+A paused picture keeps all its buttons until its footage drops out; then
+it plays on (or goes back to live), and the buttons change at that moment.
 
 ![Replay, paused 33 seconds behind live: amber label and frame](images/replay.jpg)
 

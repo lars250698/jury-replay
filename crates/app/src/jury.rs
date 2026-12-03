@@ -455,9 +455,10 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
     let back = trf("Back {} s", &[&num_short(back_step.as_secs_f64())]);
     let forward = trf("Forward {} s", &[&num_short(back_step.as_secs_f64())]);
     let slow = trf("Slow motion {}×", &[&num_short(slow_rate)]);
-    // At the oldest end, Back, Pause and slow motion (on) would only let the
-    // picture drop out of the buffer: playback ignores them, and they are
-    // greyed out.
+    // Playing at the oldest end, Back, Pause and slow motion (on) would only
+    // let the picture drop out of the buffer: playback ignores them, and they
+    // are greyed out. A paused picture keeps them until it ages out and plays
+    // on, so all three change at that moment.
     let old = v.at_oldest;
     let specs: [(Command, Icon, &str, Color32, bool, bool); 5] = [
         // (command, icon, label, accent, highlighted, enabled)

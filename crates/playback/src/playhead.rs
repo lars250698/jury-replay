@@ -113,10 +113,14 @@ impl Playhead {
         }
     }
 
-    /// At the oldest end of the footage (see [`AT_OLDEST_US`]): Back, Pause
-    /// and slow motion do nothing there.
+    /// Playing at the oldest end of the footage (see [`AT_OLDEST_US`]):
+    /// Back, Pause and slow motion do nothing there. A paused picture never
+    /// counts: it stays as it is, all buttons working, until its footage
+    /// ages out and it plays on (or goes live), so everything changes at
+    /// that one moment.
     pub fn at_oldest(&self, now: i64, b: Bounds) -> bool {
-        self.position(now).is_some_and(|p| b.oldest.is_some_and(|o| p < o + AT_OLDEST_US))
+        self.mode == Mode::Playing
+            && self.position(now).is_some_and(|p| b.oldest.is_some_and(|o| p < o + AT_OLDEST_US))
     }
 
     /// Position, using `live_pts` (the moment on screen while live) when live.
@@ -135,7 +139,7 @@ impl Playhead {
     }
 
     /// Live → paused on the frame on screen; paused → playing; playing →
-    /// paused, except at the oldest end.
+    /// paused, except at the oldest end (see [`Self::at_oldest`]).
     pub fn play_pause(&mut self, now: i64, live_pts: i64, b: Bounds) {
         if self.mode == Mode::Playing && self.at_oldest(now, b) {
             return;
@@ -147,14 +151,16 @@ impl Playhead {
         }
     }
 
-    /// Pause and jump `back_step` back (from wherever we are, except the
-    /// oldest end).
+    /// Pause and jump `back_step` back (from wherever we are, except while
+    /// playing at the oldest end). Never forward: a paused picture already
+    /// closer to the oldest frame than the margin stays where it is.
     pub fn back(&mut self, now: i64, live_pts: i64, b: Bounds) {
         if self.at_oldest(now, b) {
             return;
         }
-        let p = self.here(now, live_pts) - self.cfg.back_step.as_micros() as i64;
-        self.set(Mode::Paused, b.clamp(p), now);
+        let here = self.here(now, live_pts);
+        let to = b.clamp(here - self.cfg.back_step.as_micros() as i64).min(here);
+        self.set(Mode::Paused, to, now);
     }
 
     /// Pause and jump `back_step` forward. Nothing ahead while live. A jump
@@ -172,8 +178,8 @@ impl Playhead {
 
     /// Slow motion on/off. Stays set across modes; while playing it takes
     /// effect immediately without a jump. While live it starts slow-motion
-    /// playback from the moment on screen. Can't be switched on at the
-    /// oldest end (only off).
+    /// playback from the moment on screen. Can't be switched on while
+    /// playing at the oldest end (only off).
     pub fn toggle_slow(&mut self, now: i64, live_pts: i64, b: Bounds) {
         if !self.slow && self.at_oldest(now, b) {
             return;
@@ -426,30 +432,29 @@ mod tests {
     }
 
     #[test]
-    fn at_the_oldest_end_back_pause_and_slow_do_nothing() {
+    fn at_the_oldest_end_back_pause_and_slow_do_nothing_while_playing() {
         let b = Bounds { oldest: Some(10 * S), newest: Some(70 * S) };
         let mut ph = Playhead::new(PlayheadConfig { live_at_oldest: false, ..PlayheadConfig::default() });
-        // Back as far as it goes: paused at the oldest end.
+        // Playing from the oldest end.
         ph.seek(0, 0, b);
         let first = 10 * S + OLDEST_MARGIN_US;
-        assert_eq!(ph.position(0), Some(first));
-        assert!(ph.at_oldest(0, b));
-        ph.back(S, 70 * S, b);
-        assert_eq!(ph.position(S), Some(first), "back does nothing");
-        ph.toggle_slow(S, 70 * S, b);
-        assert!(!ph.slow(), "slow motion stays off");
-        // Play still works, and then pausing doesn't (until it has moved on).
-        ph.play_pause(S, 70 * S, b);
+        ph.play_pause(0, 70 * S, b);
         assert_eq!(ph.mode(), Mode::Playing);
-        ph.play_pause(S + 100_000, 70 * S, b);
+        assert!(ph.at_oldest(0, b));
+        ph.back(100_000, 70 * S, b);
+        assert_eq!((ph.mode(), ph.position(100_000)), (Mode::Playing, Some(first + 100_000)), "back does nothing");
+        ph.toggle_slow(100_000, 70 * S, b);
+        assert!(!ph.slow(), "slow motion stays off");
+        ph.play_pause(100_000, 70 * S, b);
         assert_eq!(ph.mode(), Mode::Playing, "can't pause at the oldest end");
         // Half a second later it is no longer at the oldest end.
-        let later = S + 600_000;
+        let later = 600_000;
         assert!(!ph.at_oldest(later, b));
         ph.play_pause(later, 70 * S, b);
         assert_eq!(ph.mode(), Mode::Paused);
         // Slow motion already on can still be switched off there.
         ph.seek(later, 0, b);
+        ph.play_pause(later, 70 * S, b);
         let mut on = ph.clone();
         on.slow = true;
         on.toggle_slow(later, 70 * S, b);
@@ -457,6 +462,32 @@ mod tests {
         // Live is never at the oldest end.
         ph.go_live();
         assert!(!ph.at_oldest(later, b));
+    }
+
+    #[test]
+    fn a_paused_picture_keeps_its_buttons_until_it_ages_out() {
+        // Everything changes at one moment: when the picture plays on.
+        let cfg = PlayheadConfig { live_at_oldest: false, ..PlayheadConfig::default() };
+        let mut ph = Playhead::new(cfg);
+        ph.seek(0, 10 * S, bounds(0, 60 * S));
+        // The oldest footage comes right up to the picture: still not "at
+        // the oldest end", and Back never jumps forward.
+        let close = bounds(10 * S - 100_000, 70 * S);
+        ph.update(S, close);
+        assert!(!ph.at_oldest(S, close));
+        ph.back(S, 0, close);
+        assert_eq!((ph.mode(), ph.position(S)), (Mode::Paused, Some(10 * S)), "back stays put");
+        // Its footage ages out: it plays on and is at the oldest end.
+        let gone = bounds(10 * S + 1, 70 * S);
+        ph.update(2 * S, gone);
+        assert_eq!(ph.mode(), Mode::Playing);
+        assert!(ph.at_oldest(2 * S, gone));
+        // Paused at the oldest end, Back stays put there too.
+        let b = bounds(10 * S, 70 * S);
+        ph.seek(0, 0, b);
+        assert!(!ph.at_oldest(0, b));
+        ph.back(0, 0, b);
+        assert_eq!(ph.position(0), Some(10 * S + OLDEST_MARGIN_US));
     }
 
     #[test]
@@ -481,6 +512,7 @@ mod tests {
         assert_eq!((hold.mode(), hold.position(0)), (Mode::Paused, Some(70 * S)));
         // It is the way out of the oldest end.
         hold.seek(0, 0, b);
+        hold.play_pause(0, 0, b);
         assert!(hold.at_oldest(0, b));
         hold.forward(0, b);
         assert_eq!(hold.position(0), Some(10 * S + OLDEST_MARGIN_US + 5 * S));

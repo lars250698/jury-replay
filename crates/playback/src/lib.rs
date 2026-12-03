@@ -113,8 +113,8 @@ pub struct View {
     /// How far behind live the playhead is.
     pub behind: Option<Duration>,
     pub bounds: Bounds,
-    /// At the oldest end of the footage: Back, Pause and slow motion (on)
-    /// do nothing.
+    /// Playing at the oldest end of the footage: Back, Pause and slow
+    /// motion (on) do nothing. Never while paused.
     pub at_oldest: bool,
     /// Shared-clock time this view was made.
     pub now: i64,
