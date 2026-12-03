@@ -343,7 +343,7 @@ impl eframe::App for ReplayApp {
         let pc = self.pipeline.engine.config();
         // Cameras set to NDI sources can't be received without the runtime.
         let ndi_missing = self.ndi.is_none()
-            && self.running.active_inputs().iter().any(|s| s.source != SYNTHETIC && config::device_id(&s.source).is_none());
+            && self.running.active_inputs().iter().any(|s| config::is_ndi(&s.source));
         let problem = ndi_missing.then(|| {
             i18n::tr("NDI couldn't be loaded, so the cameras can't be received.\nInstall Jury Replay again, then start it again.")
         });
@@ -430,6 +430,8 @@ fn log_recording(cfg: &Config, p: &Pipeline) {
                 "test camera".to_owned()
             } else if let Some(id) = config::device_id(&slot.source) {
                 format!("camera on this computer {id}")
+            } else if stream::is_stream_url(&slot.source) {
+                format!("stream {}", stream::redact(&slot.source))
             } else {
                 format!("NDI {}", slot.source)
             },

@@ -44,18 +44,20 @@ Both need the NDI 6 SDK installed
 (https://ndi.video/for-developers/ndi-sdk/): its library goes into the
 installer.
 
-**macOS** (needs Homebrew's `jpeg-turbo` and `pkgconf`):
+**macOS** (needs Homebrew's `jpeg-turbo`, `pkgconf` and `cmake`):
 
 ```bash
 packaging/package-macos.sh
 ```
 
 Writes `target/packages/Jury Replay.app` (with the NDI library in
-`Contents/Frameworks`) and the `.dmg`.
+`Contents/Frameworks`) and the `.dmg`. The first run also builds FFmpeg
+into `target/ffmpeg` (see *FFmpeg* below).
 
 **Windows** (needs Rust with MSVC, CMake and NASM on the `PATH`):
 
 ```powershell
+packaging\vcpkg-ffmpeg.ps1
 packaging\stage-ndi.ps1
 bash packaging/third-party-notices.sh
 cargo packager --release -p app -f nsis
@@ -144,6 +146,33 @@ The app looks for its own copy first (next to the exe on Windows,
 `Contents/Frameworks` on macOS), then for an NDI installed on the computer
 (which is what `cargo run` uses during development).
 
+## FFmpeg (network streams)
+
+SRT, RTSP and RTMP streams are received and decoded with FFmpeg, linked
+**statically** into the program, so the installers carry no extra libraries
+and the app can't start without them. Only the parts needed are built:
+FFmpeg's libavformat, libavcodec, libavutil and libswscale, with SRT and a
+TLS library, no GPL parts. The app is open source, which together with the
+notices (below) is what the LGPL asks for static linking.
+
+- **macOS:** `packaging/build-ffmpeg.sh` downloads FFmpeg, SRT and mbedTLS
+  (versions and SHA-256 checksums in the script), builds them into
+  `target/ffmpeg` and skips that when the build is already there. mbedTLS
+  makes FFmpeg LGPL version 3. CI caches the result per script version.
+  `package-macos.sh` runs it and checks that the app links no FFmpeg from
+  the computer.
+- **Windows:** `packaging/vcpkg-ffmpeg.ps1` builds FFmpeg and SRT (with
+  OpenSSL) with vcpkg as static libraries (`x64-windows-static-md`). CI caches
+  vcpkg's packages; the first run takes a while.
+- The feature `bundled-ffmpeg` (crates/app) links this static FFmpeg; the
+  installers are built with it. Without it the app links the FFmpeg that
+  pkg-config finds as a library, which is fine for development (Homebrew's
+  `ffmpeg`; it has no SRT).
+
+To update FFmpeg, SRT or mbedTLS, change the version and checksum in
+`build-ffmpeg.sh` (and the versions in `packaging/licences/ffmpeg.txt`);
+`ffmpeg-next` in `crates/stream` must support that FFmpeg version.
+
 ## Signing
 
 Without certificates the packages work but warn on first open:
@@ -165,8 +194,8 @@ To sign:
 
 ## Third-party notices
 
-The app contains other people's code: libjpeg-turbo and some 300 Rust
-libraries. Their licences ask for their copyright notices to go along with
+The app contains other people's code: libjpeg-turbo, FFmpeg with SRT
+and mbedTLS/OpenSSL, and some 300 Rust libraries. Their licences ask for their copyright notices to go along with
 the program, so both installers carry `THIRD-PARTY-NOTICES.txt` (next to
 the exe on Windows, in `Contents/Resources` on macOS).
 
@@ -179,6 +208,10 @@ follows the dependencies by itself:
 - libjpeg-turbo is C, so cargo-about doesn't see it: its licence is in
   `packaging/licences/libjpeg-turbo.txt`. Check it when Homebrew's or
   turbojpeg-sys's libjpeg-turbo gets a new major version.
+- FFmpeg, SRT and the TLS libraries likewise: `packaging/licences/ffmpeg.txt`
+  says what is inside and where the sources are, followed by the licence
+  texts in `packaging/licences/` (LGPLv3 with the GPLv3 it refers to,
+  MPL 2.0, Apache 2.0).
 
 NDI isn't in there: its own licence file ships next to the library, and the
 licence agreement covers it (see above).
@@ -187,9 +220,11 @@ licence agreement covers it (see above).
 
 - `crates/app/Cargo.toml`, `[package.metadata.packager]`: name, bundle id,
   icons, formats, installer options.
-- `packaging/Info.plist`: merged into the app's Info.plist; holds the text
-  macOS shows when it asks for camera access (`NSCameraUsageDescription`).
-  Without it macOS ends the app the moment it touches a camera.
+- `packaging/Info.plist`: merged into the app's Info.plist; holds the texts
+  macOS shows when it asks for camera access (`NSCameraUsageDescription`;
+  without it macOS ends the app the moment it touches a camera) and for
+  local network access (`NSLocalNetworkUsageDescription`: finding IP
+  cameras, receiving streams).
 - `packaging/entitlements.plist`: the camera entitlement
   (`com.apple.security.device.camera`), passed to `codesign` by
   `package-macos.sh`. With the hardened runtime (Developer ID builds) the

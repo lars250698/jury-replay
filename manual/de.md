@@ -2,8 +2,8 @@
 
 *English version: [en.md](en.md)*
 
-Jury Replay nimmt bis zu vier Kamerabilder auf, aus vMix (über NDI®) oder von
-Kameras am Computer, und lässt
+Jury Replay nimmt bis zu vier Kamerabilder auf, aus vMix (über NDI®), von
+Kameras am Computer oder aus Netzwerk-Streams (SRT, RTSP, RTMP), und lässt
 die Jury einen Versuch noch einmal ansehen: anhalten, zurückspringen,
 Zeitlupe, Bild für Bild, eine Kamera vergrößern. Die Aufnahme läuft dabei
 immer weiter.
@@ -167,21 +167,58 @@ bedienbar. Änderungen werden mit **Fertig** gespeichert.
 
 ### Eingänge
 
-Oben: wie viele NDI-Quellen im Netzwerk sind, wie viele Kameras an diesem
-Computer angeschlossen sind, und der Markenhinweis von NDI mit einem Link
-zu ndi.video.
+Oben: wie viele NDI-Quellen und IP-Kameras im Netzwerk sind, wie viele
+Kameras an diesem Computer angeschlossen sind, und der Markenhinweis von NDI
+mit einem Link zu ndi.video.
 
 Ein Block pro Kameraplatz (1–4):
 
 - **Aktiv:** ob der Platz benutzt wird.
 - **Quelle:** eine Kamera an diesem Computer (Webcam oder Capture-Gerät,
   unter *Kameras an diesem Computer*), eine NDI-Quelle aus dem Netzwerk
-  (unter *NDI-Quellen*), *Testkamera (erzeugt)* zum Ausprobieren ohne vMix,
-  oder *Keine*. Beide Listen aktualisieren sich selbst.
+  (unter *NDI-Quellen*), eine im Netzwerk gefundene IP-Kamera (unter
+  *IP-Kameras (ONVIF)*), *Netzwerk-Stream (RTSP, SRT, RTMP)*,
+  *SRT-Sender (Handy, Encoder) sendet an diesen Computer*, *Testkamera
+  (erzeugt)* zum Ausprobieren ohne vMix, oder *Keine*. Die Listen
+  aktualisieren sich selbst.
   Eine gespeicherte Quelle, die gerade fehlt, ist mit *(nicht im Netzwerk)*
   oder *(nicht angeschlossen)* markiert; Jury Replay verbindet sich, sobald
   sie wieder da ist. Eine Kamera an diesem Computer kann nur einen Platz
   versorgen.
+- **Adresse** (nur bei *Netzwerk-Stream*): wo Jury Replay den Stream
+  abholt. Jury Replay verbindet sich immer selbst; die Gegenseite wartet:
+  - **SRT aus vMix:** in vMix beim Ausgang den SRT-Typ **Listener** mit
+    einem Port (z. B. 9000) einstellen. Eintragen: `srt://`, Name oder
+    IP-Adresse des vMix-Computers und der Port: `srt://vmix-pc:9000`.
+  - **RTSP** (IP-Kameras): die Stream-Adresse der Kamera, z. B.
+    `rtsp://192.168.1.20/stream1`. Mit Passwort:
+    `rtsp://benutzer:passwort@192.168.1.20/stream1`.
+  - **RTMP:** die Adresse auf dem RTMP-Server, zu dem vMix oder die Kamera
+    sendet, z. B. `rtmp://server/live/front`.
+
+  Stream-Bilder kommen etwas später an als über NDI (bei SRT etwa eine
+  Viertelsekunde, bei RTMP mehr). Hinkt eine solche Kamera den anderen
+  hinterher, bei den anderen den *Versatz* erhöhen.
+- **IP-Kameras (ONVIF):** Die meisten IP- und PTZ-Kameras melden sich im
+  Netzwerk und erscheinen von selbst in der Liste. Nach der Auswahl
+  **Benutzername** und **Passwort** eintragen (die Anmeldung der Webseite
+  der Kamera) und auf **Verbinden** klicken. Jury Replay fragt die Kamera
+  nach ihrem Videostream (1080p, wenn vorhanden) und trägt die Adresse ein;
+  danach ist der Platz ein *Netzwerk-Stream*. Eine Kamera, die nicht in der
+  Liste steht (manche lassen sich so nicht finden): ihre RTSP-Adresse als
+  *Netzwerk-Stream* eintragen.
+- **SRT-Sender sendet an diesen Computer:** für Handys und Encoder, die an
+  eine Adresse senden (z. B. die kostenlose App *Larix Broadcaster*, OBS,
+  viele Encoder und Action-Kameras). Jury Replay wartet am **Port** des
+  Platzes (9001 für Platz 1, 9002 für Platz 2 …); die Einstellungen zeigen
+  die Adressen, die im Sender einzutragen sind, z. B.
+  `srt://192.168.1.10:9001`. Jeder Platz braucht seinen eigenen Port. Handy
+  und dieser Computer müssen im selben Netzwerk sein.
+- **Netzwerkzugriff:** Wenn Jury Replay zum ersten Mal nach IP-Kameras
+  sucht oder auf einen Sender wartet, fragt das System eventuell, ob es das
+  Netzwerk benutzen darf. Mit **Erlauben** antworten (macOS: *Erlauben* für
+  das lokale Netzwerk; Windows: für *private Netzwerke* erlauben, dafür
+  braucht es eventuell einen Administrator).
 - **Kamerazugriff:** Wenn eine Kamera an diesem Computer zum ersten Mal
   benutzt wird, fragt das System eventuell, ob Jury Replay die Kamera
   benutzen darf. Mit **Erlauben** (auf macOS: **OK**) antworten. Wurde der
@@ -269,6 +306,15 @@ Protokolldateien. *Updates* zeigt, ob eine neuere Version verfügbar ist
 | Eine Kamera an diesem Computer ist *(nicht angeschlossen)* oder zeigt **Kein Signal (Kamera nicht angeschlossen)** | USB- oder HDMI-Kabel prüfen und ob die Kamera eingeschaltet ist. Jury Replay startet sie von selbst wieder, sobald sie zurück ist. |
 | **Kein Signal (kein Zugriff auf die Kamera …)** | Das System lässt Jury Replay die Kamera nicht benutzen. Dort erlauben, wo die Meldung es sagt, dann Jury Replay neu starten. |
 | **Kein Signal (Kamera wird von einem anderen Programm benutzt)** | Das andere Programm schließen (Videoanrufe, Kamera-App, OBS …). Jury Replay versucht es jede Sekunde neu. |
+| **Kein Signal (Server nicht erreichbar)** oder **(keine Antwort vom Server)** | Stream-Adresse und Netzwerkkabel prüfen, und ob die Gegenseite sendet. Bei SRT: der SRT-Ausgang in vMix muss auf *Listener* mit diesem Port stehen. Jury Replay versucht es alle 2 Sekunden neu. |
+| **Kein Signal (keine Verbindung …)** | Genaueres erfährt Jury Replay nicht. Computer- oder Servernamen prüfen, den Teil danach (z. B. `/live/front`), eine SRT-Passphrase, falls gesetzt, und ob die Gegenseite sendet. Bei SRT aus vMix: Ausgang auf *Listener* mit diesem Port. |
+| **Kein Signal (Stream auf dem Server nicht gefunden)** | Der Teil nach dem Servernamen (z. B. `/live/front`) passt nicht zu dem, was gesendet wird. |
+| **Kein Signal (der Server verlangt Benutzername und Passwort)** | In die Adresse schreiben: `rtsp://benutzer:passwort@kamera/stream1`. |
+| **Kein Signal (Stream beendet)** | Der Sender hat aufgehört. Jury Replay verbindet sich wieder, sobald er wieder sendet. |
+| **Kein Signal (warte auf den Sender an Port …)** | Es hat sich noch niemand verbunden. Die Adresse im Sender prüfen (die Einstellungen zeigen sie) und ob Handy oder Encoder im selben Netzwerk sind und senden. Unter Windows Jury Replay in der Firewall erlauben (siehe *Netzwerkzugriff*). |
+| **Kein Signal (Port … wird von einem anderen Programm benutzt)** | Ein anderes Programm oder ein anderer Platz wartet an diesem Port. Einen anderen **Port** wählen. |
+| Eine IP-Kamera steht nicht in der Liste | Sie bietet eventuell kein ONVIF, oder ONVIF ist auf ihrer Webseite ausgeschaltet. Ihre RTSP-Adresse als *Netzwerk-Stream* eintragen (steht in der Anleitung der Kamera). |
+| **falscher Benutzername oder falsches Passwort** nach *Verbinden* | Die Anmeldung der Webseite der Kamera verwenden. Bei manchen Kameras müssen ONVIF-Benutzer auf der Webseite eigens angelegt werden. |
 | Eine Kamera läuft den anderen etwas voraus | Eingänge → **Versatz** bei dieser Kamera erhöhen, bis sie zu den anderen passt. |
 | Der Puffer enthält weniger als seine Länge | Diagnose zeigt „enthält X von Y s“. Direkt nach dem Start füllt er sich noch. Sonst vergrößert er sich von selbst. |
 | Der Jury-Bildschirm meldet **NDI konnte nicht geladen werden** | Ein Teil der Installation fehlt. Jury Replay neu installieren (siehe *Installieren*), dann neu starten. |

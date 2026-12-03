@@ -42,20 +42,42 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Homebrew's FFmpeg (linked as a library) is enough for the checks; the
+      # installers link their own (package job).
       - name: Build tools (macOS)
         if: runner.os == 'macOS'
-        run: brew install jpeg-turbo pkgconf
+        run: brew install jpeg-turbo pkgconf ffmpeg
       # libjpeg-turbo is built from source on Windows (CMake is preinstalled).
       - name: Build tools (Windows)
         if: runner.os == 'Windows'
         run: |
           choco install nasm --no-progress -y
           echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      # FFmpeg for network streams, linked statically (packaging/README.md,
+      # "FFmpeg"). vcpkg's built packages are cached between runs.
+      - name: vcpkg version (Windows)
+        id: vcpkg
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "commit=$(git -C "$VCPKG_INSTALLATION_ROOT" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: runner.os == 'Windows'
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-ffmpeg-${{ hashFiles('packaging/vcpkg-ffmpeg.ps1') }}-${{ steps.vcpkg.outputs.commit }}
+      - name: FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 90
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-cache
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          packaging/vcpkg-ffmpeg.ps1
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --release -- -D warnings
+        run: cargo clippy --workspace --all-targets --release ${{ runner.os == 'Windows' && '--features app/bundled-ffmpeg' || '' }} -- -D warnings
       # NDI isn't installed on the runners; the NDI loopback test skips itself.
       - name: Tests
-        run: cargo test --workspace --release
+        run: cargo test --workspace --release ${{ runner.os == 'Windows' && '--features app/bundled-ffmpeg' || '' }}
 
   package:
     name: Package (${{ matrix.os }})
@@ -105,6 +127,32 @@ jobs:
           if (-not $done) { throw "The NDI SDK installer didn't finish within 10 minutes (log above)" }
           if ($p.ExitCode -ne 0) { throw "The NDI SDK installer failed with exit code $($p.ExitCode)" }
           packaging/stage-ndi.ps1
+      # The FFmpeg build (packaging/build-ffmpeg.sh) only changes with the script.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: runner.os == 'macOS'
+        with:
+          path: target/ffmpeg
+          key: ffmpeg-macos-${{ hashFiles('packaging/build-ffmpeg.sh') }}
+      # FFmpeg for network streams, linked statically (packaging/README.md,
+      # "FFmpeg"). vcpkg's built packages are cached between runs.
+      - name: vcpkg version (Windows)
+        id: vcpkg
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "commit=$(git -C "$VCPKG_INSTALLATION_ROOT" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: runner.os == 'Windows'
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-ffmpeg-${{ hashFiles('packaging/vcpkg-ffmpeg.ps1') }}-${{ steps.vcpkg.outputs.commit }}
+      - name: FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 90
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-cache
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          packaging/vcpkg-ffmpeg.ps1
       # UPDATE_SIGNING_KEY signs the update files (packaging/README.md,
       # "Updates"). Only these steps see it; without it there are no updates.
       - name: Package (macOS)
@@ -113,7 +161,7 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
           UPDATE_SIGNING_KEY_PASSWORD: ${{ secrets.UPDATE_SIGNING_KEY_PASSWORD }}
         run: |
-          brew install jpeg-turbo pkgconf
+          brew install jpeg-turbo pkgconf cmake
           packaging/package-macos.sh
       # Git's bash: in PowerShell plain `bash` may be WSL's.
       - name: Third-party notices (Windows)

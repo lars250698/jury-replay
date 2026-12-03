@@ -2,9 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Merged into the app's Info.plist by cargo-packager (crates/app/Cargo.toml).
      macOS shows the camera text when it asks for camera access, which it
-     does the first time a camera on this computer is used as a source. -->
+     does the first time a camera on this computer is used as a source; the
+     network text when it asks for access to the local network. -->
 <plist version="1.0">
 <dict>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Jury Replay receives cameras over the local network (NDI, SRT, RTSP, RTMP) and finds IP cameras there. / Jury Replay empfängt Kameras über das lokale Netzwerk (NDI, SRT, RTSP, RTMP) und findet dort IP-Kameras.</string>
     <key>NSCameraUsageDescription</key>
     <string>Jury Replay records the cameras connected to this computer so the jury can watch lifts again. / Jury Replay nimmt die Kameras an diesem Computer auf, damit die Jury Versuche noch einmal ansehen kann.</string>
 </dict>

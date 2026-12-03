@@ -5,8 +5,9 @@
 # Jury Replay
 
 Instant replay for the jury at powerlifting meets. Jury Replay records up to
-four camera feeds from vMix (or any other NDI® source) or from cameras
-connected to the computer (webcams, HDMI/SDI capture devices) and lets the jury look
+four camera feeds from vMix (or any other NDI® source), from cameras
+connected to the computer (webcams, HDMI/SDI capture devices) or from network
+streams (SRT, RTSP, RTMP) and lets the jury look
 back at a lift: pause, jump back, play in slow motion, step frame by frame and
 enlarge one camera, with every angle always showing the same moment.
 Recording never stops while the jury watches.
@@ -32,8 +33,11 @@ settings.
 
 ## Features
 
-- Up to four cameras in a 2×2 grid, over NDI or connected to the computer
-  (AVFoundation on macOS, Media Foundation on Windows); click one to enlarge it.
+- Up to four cameras in a 2×2 grid, over NDI, connected to the computer
+  (AVFoundation on macOS, Media Foundation on Windows) or as SRT, RTSP or
+  RTMP streams (FFmpeg); click one to enlarge it. IP cameras are found on
+  the network (ONVIF), and phones or encoders can send SRT straight to the
+  app.
 - **Live**, **Back 5 s**, **Forward 5 s**, **Play/Pause** and **Slow motion** as big buttons,
   each with a keyboard key; frame steps, a clickable timeline and the mouse
   wheel as a jog wheel.
@@ -60,11 +64,21 @@ The manual explains everything from installing to troubleshooting:
 You need Rust (stable, edition 2024) and the
 [NDI 6 SDK](https://ndi.video/for-developers/ndi-sdk/), plus:
 
-- **macOS:** Homebrew's `jpeg-turbo` and `pkgconf`
+- **macOS:** Homebrew's `jpeg-turbo`, `pkgconf` and `ffmpeg`
   ```bash
-  brew install jpeg-turbo pkgconf
+  brew install jpeg-turbo pkgconf ffmpeg
   ```
-- **Windows:** Rust with the MSVC toolchain, CMake and NASM on the `PATH`.
+  Homebrew's FFmpeg has no SRT; for SRT build the installers' FFmpeg
+  (needs `cmake`) and link it:
+  ```bash
+  packaging/build-ffmpeg.sh
+  ```
+  ```bash
+  PKG_CONFIG_PATH=$PWD/target/ffmpeg/lib/pkgconfig cargo run --release -p app --features bundled-ffmpeg -- --windowed
+  ```
+- **Windows:** Rust with the MSVC toolchain, CMake and NASM on the `PATH`,
+  and FFmpeg from vcpkg (`packaging/vcpkg-ffmpeg.ps1`); build with
+  `--features bundled-ffmpeg`.
 
 Then run the app in a window:
 
@@ -104,7 +118,9 @@ cargo test --workspace --release
 | `app` | The program: jury screen, settings, packaging (egui with wgpu) |
 | `ndi` | Minimal NDI 6 bindings; loads the NDI library at run time |
 | `capture` | Cameras connected to the computer: AVFoundation (macOS), Media Foundation (Windows) |
-| `recorder` | Ingest: NDI receivers and capture devices → JPEG encoder threads → ring buffers |
+| `stream` | Network streams (RTSP, SRT caller and listener, RTMP) through FFmpeg, decoded to UYVY |
+| `onvif` | Finds IP cameras on the network (WS-Discovery) and asks them for their RTSP address |
+| `recorder` | Ingest: NDI receivers, capture devices and streams → JPEG encoder threads → ring buffers |
 | `buffer` | Ring buffer of encoded frames with time- and size-based eviction |
 | `codec` | JPEG encoding and decoding (libjpeg-turbo) |
 | `playback` | Shared playhead, decode workers with cache, live path |

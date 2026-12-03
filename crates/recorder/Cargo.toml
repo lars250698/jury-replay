@@ -15,6 +15,7 @@ buffer = { path = "../buffer" }
 capture = { path = "../capture" }
 codec = { path = "../codec" }
 ndi = { path = "../ndi" }
+stream = { path = "../stream" }
 testsrc = { path = "../testsrc" }
 crossbeam-channel = "0.5"
 parking_lot = "0.12"

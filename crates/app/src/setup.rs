@@ -107,6 +107,13 @@ pub struct Setup {
     sources: Option<Arc<Mutex<Vec<String>>>>,
     /// Capture devices on this computer, kept up to date in the background.
     devices: Option<Arc<Mutex<Vec<capture::DeviceInfo>>>>,
+    /// ONVIF IP cameras on the network, looked for in the background.
+    ip_cameras: Option<Arc<Mutex<Vec<onvif::Camera>>>>,
+    /// Per slot: an IP camera chosen in the list, waiting for its login.
+    logins: Vec<Option<Login>>,
+    /// Per slot: the stream address being typed, while "Network stream" is
+    /// chosen (the source only takes it once it is a valid address).
+    stream_text: Vec<Option<String>>,
 }
 
 impl Setup {
@@ -123,6 +130,9 @@ impl Setup {
             confirm_update: false,
             sources: None,
             devices: None,
+            stream_text: Vec::new(),
+            ip_cameras: None,
+            logins: Vec::new(),
         }
     }
 
@@ -138,6 +148,9 @@ impl Setup {
             && let Some(ndi) = ndi
         {
             self.sources = Some(watch_sources(ndi.clone()));
+        }
+        if self.ip_cameras.is_none() {
+            self.ip_cameras = Some(watch_ip_cameras());
         }
         if self.devices.is_none() {
             self.devices = Some(watch_devices());
@@ -368,11 +381,13 @@ impl Setup {
     fn inputs_tab(&mut self, ui: &mut egui::Ui, cx: &Context<'_>) {
         let found: Vec<String> = self.sources.as_ref().map(|s| s.lock().clone()).unwrap_or_default();
         let devices: Vec<capture::DeviceInfo> = self.devices.as_ref().map(|d| d.lock().clone()).unwrap_or_default();
+        let ip_cams: Vec<onvif::Camera> = self.ip_cameras.as_ref().map(|c| c.lock().clone()).unwrap_or_default();
         match cx.ndi_info {
             Ok(_) => ui.label(trf("NDI sources on the network: {} (the list updates by itself)", &[&found.len()])),
-            Err(e) => ui.colored_label(ERROR, trf("NDI isn't available: {}. Cameras on this computer and test cameras still work.", &[e])),
+            Err(e) => ui.colored_label(ERROR, trf("NDI isn't available: {}. Cameras on this computer, network streams and test cameras still work.", &[e])),
         };
         ui.label(trf("Cameras on this computer: {}", &[&devices.len()]));
+        ui.label(trf("IP cameras on the network (ONVIF): {}", &[&ip_cams.len()]));
         // NDI's licence asks for this notice and link where sources are chosen.
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(tr("NDI® is a registered trademark of Vizrt NDI AB.")).weak());
@@ -387,10 +402,54 @@ impl Setup {
                     c.inputs[i].label.clear();
                     pipeline::label(&c, i)
                 };
-                // Another slot with the same camera (a device can't feed two).
-                let twin = config::device_id(&self.draft.inputs[i].source)
-                    .and_then(|_| (0..self.draft.inputs.len()).find(|&j| j != i && self.draft.inputs[j].source == self.draft.inputs[i].source));
+                // Another slot with the same camera (a device can't feed two)
+                // or the same listening port (only one program can wait on it).
+                let src = &self.draft.inputs[i].source;
+                let exclusive = config::device_id(src).is_some() || stream::listener_port(src).is_some();
+                let twin = exclusive
+                    .then(|| (0..self.draft.inputs.len()).find(|&j| j != i && self.draft.inputs[j].source == *src))
+                    .flatten();
+                let listen_port = stream::listener_port(src);
+                self.stream_text.resize(self.draft.inputs.len(), None);
+                self.logins.resize_with(self.draft.inputs.len(), || None);
                 let slot = &mut self.draft.inputs[i];
+                let typed = &mut self.stream_text[i];
+                let login = &mut self.logins[i];
+                // The camera's answer to "Connect": its stream address.
+                if let Some(l) = login.as_mut()
+                    && let Some(rx) = &l.asking
+                {
+                    match rx.try_recv() {
+                        Ok(Ok(uri)) => {
+                            if slot.label.trim().is_empty() {
+                                slot.label = l.camera.name.clone();
+                            }
+                            slot.source = uri.clone();
+                            *typed = Some(uri);
+                            *login = None;
+                        }
+                        Ok(Err(e)) => {
+                            l.error = Some(e.to_string());
+                            l.asking = None;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(Duration::from_millis(200)),
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => l.asking = None,
+                    }
+                }
+                // Another source was set elsewhere (e.g. undo).
+                if !slot.source.is_empty() && login.as_ref().is_some_and(|l| l.asking.is_none()) {
+                    *login = None;
+                }
+                // Follow the source when it changes elsewhere (undo, another choice).
+                if listen_port.is_some() {
+                    *typed = None;
+                } else if stream::is_stream_url(&slot.source) {
+                    if typed.as_deref().map(str::trim) != Some(slot.source.as_str()) {
+                        *typed = Some(slot.source.clone());
+                    }
+                } else if !slot.source.is_empty() {
+                    *typed = None;
+                }
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(trf("Camera slot {}", &[&(i + 1)])).strong().size(17.0));
                     ui.checkbox(&mut slot.enabled, tr("Enabled"));
@@ -398,6 +457,9 @@ impl Setup {
                 egui::Grid::new(("slot", i)).num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                     ui.label(tr("Source"));
                     let shown = match slot.source.as_str() {
+                        _ if login.is_some() => trf("{} (IP camera)", &[&login.as_ref().map(|l| l.camera.name.as_str()).unwrap_or_default()]),
+                        _ if listen_port.is_some() => tr("SRT sender (phone, encoder) sends to this computer").to_owned(),
+                        _ if typed.is_some() => tr("Network stream (RTSP, SRT, RTMP)").to_owned(),
                         "" => tr("None").to_owned(),
                         SYNTHETIC => tr("Test camera (generated)").to_owned(),
                         s if config::device_id(s).is_some() => {
@@ -412,8 +474,35 @@ impl Setup {
                         s => trf("{} (not on the network)", &[&s]),
                     };
                     egui::ComboBox::from_id_salt(("source", i)).width(380.0).selected_text(shown).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut slot.source, String::new(), tr("None"));
+                        if ui.selectable_label(slot.source.is_empty() && typed.is_none() && login.is_none(), tr("None")).clicked() {
+                            slot.source.clear();
+                            *typed = None;
+                            *login = None;
+                        }
                         ui.selectable_value(&mut slot.source, SYNTHETIC.to_owned(), tr("Test camera (generated)"));
+                        if ui.selectable_label(typed.is_some(), tr("Network stream (RTSP, SRT, RTMP)")).clicked() && typed.is_none() {
+                            *typed = Some(String::new());
+                            *login = None;
+                            slot.source.clear();
+                        }
+                        let listening = listen_port.is_some();
+                        if ui.selectable_label(listening, tr("SRT sender (phone, encoder) sends to this computer")).clicked() && !listening {
+                            *typed = None;
+                            *login = None;
+                            slot.source = stream::listener_url(DEFAULT_LISTEN_PORT + i as u16 + 1);
+                        }
+                        if !ip_cams.is_empty() {
+                            ui.separator();
+                            ui.label(RichText::new(tr("IP cameras (ONVIF)")).weak());
+                            for c in &ip_cams {
+                                let chosen = login.as_ref().is_some_and(|l| l.camera.id == c.id);
+                                if ui.selectable_label(chosen, format!("{} · {}", c.name, c.host)).clicked() && !chosen {
+                                    *login = Some(Login { camera: c.clone(), user: String::new(), password: String::new(), asking: None, error: None });
+                                    *typed = None;
+                                    slot.source.clear();
+                                }
+                            }
+                        }
                         if !devices.is_empty() {
                             ui.separator();
                             ui.label(RichText::new(tr("Cameras on this computer")).weak());
@@ -437,6 +526,71 @@ impl Setup {
                         slot.device_name.clear();
                     }
                     ui.end_row();
+                    if let Some(l) = login.as_mut() {
+                        ui.label(tr("User name"));
+                        ui.add(egui::TextEdit::singleline(&mut l.user).desired_width(200.0));
+                        ui.end_row();
+                        ui.label(tr("Password"));
+                        ui.add(egui::TextEdit::singleline(&mut l.password).password(true).desired_width(200.0));
+                        ui.end_row();
+                        ui.label("");
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                let busy = l.asking.is_some();
+                                if ui.add_enabled(!busy, egui::Button::new(tr("Connect"))).clicked() {
+                                    let (tx, rx) = std::sync::mpsc::channel();
+                                    let (addr, user, pass) = (l.camera.address.clone(), l.user.trim().to_owned(), l.password.clone());
+                                    std::thread::spawn(move || {
+                                        let _ = tx.send(onvif::stream_address(&addr, &user, &pass));
+                                    });
+                                    l.asking = Some(rx);
+                                    l.error = None;
+                                }
+                                if busy {
+                                    ui.spinner();
+                                    ui.label(tr("Asking the camera…"));
+                                }
+                            });
+                            if let Some(e) = &l.error {
+                                ui.colored_label(ERROR, i18n::status(e));
+                            }
+                            ui.label(RichText::new(tr("The camera's login, as set in its web page. Jury Replay then asks it for its video stream.")).weak());
+                        });
+                        ui.end_row();
+                    }
+                    if let Some(mut port) = stream::listener_port(&slot.source) {
+                        ui.label(tr("Port"));
+                        ui.vertical(|ui| {
+                            if ui.add(egui::DragValue::new(&mut port).range(1024..=65535).speed(1.0)).changed() {
+                                slot.source = stream::listener_url(port);
+                            }
+                            ui.label(RichText::new(tr("In the sender (e.g. Larix Broadcaster on a phone), enter one of these addresses:")).weak());
+                            let addrs = onvif::local_ipv4();
+                            if addrs.is_empty() {
+                                ui.colored_label(WARN, tr("This computer isn't connected to a network."));
+                            }
+                            for a in addrs {
+                                ui.label(RichText::new(format!("srt://{a}:{port}")).monospace());
+                            }
+                        });
+                        ui.end_row();
+                    }
+                    if let Some(text) = typed.as_mut() {
+                        ui.label(tr("Address"));
+                        ui.vertical(|ui| {
+                            let edit = egui::TextEdit::singleline(text)
+                                .hint_text("srt://vmix-pc:9000  ·  rtsp://camera/stream1  ·  rtmp://server/live/key")
+                                .desired_width(380.0);
+                            if ui.add(edit).changed() {
+                                let t = text.trim();
+                                slot.source = if stream::is_stream_url(t) { t.to_owned() } else { String::new() };
+                            }
+                            if !text.trim().is_empty() && !stream::is_stream_url(text.trim()) {
+                                ui.colored_label(WARN, tr("The address starts with rtsp://, srt:// or rtmp://"));
+                            }
+                        });
+                        ui.end_row();
+                    }
                     ui.label(tr("Label"));
                     ui.add(egui::TextEdit::singleline(&mut slot.label).hint_text(default_label).desired_width(380.0));
                     ui.end_row();
@@ -448,7 +602,11 @@ impl Setup {
                     ui.end_row();
                 });
                 if let Some(j) = twin {
-                    ui.colored_label(WARN, trf("This camera is also chosen for slot {}. A camera can only feed one slot.", &[&(j + 1)]));
+                    if listen_port.is_some() {
+                        ui.colored_label(WARN, trf("Slot {} waits on the same port. Give each slot its own port.", &[&(j + 1)]));
+                    } else {
+                        ui.colored_label(WARN, trf("This camera is also chosen for slot {}. A camera can only feed one slot.", &[&(j + 1)]));
+                    }
                 }
                 // Status of what's recording in this slot now.
                 if let Some(e) = &cx.pipeline.errors[i] {
@@ -792,6 +950,36 @@ fn watch_sources(ndi: ndi::Ndi) -> Arc<Mutex<Vec<String>>> {
 
 /// Keeps the list of capture devices on this computer up to date in the
 /// background (it changes when one is plugged in or out).
+/// Slot n's SRT listener waits on this port + n by default (9001…9004).
+const DEFAULT_LISTEN_PORT: u16 = 9000;
+
+/// An IP camera picked in a slot's source list: its login, and the request
+/// for its stream address once "Connect" is pressed.
+struct Login {
+    camera: onvif::Camera,
+    user: String,
+    password: String,
+    asking: Option<std::sync::mpsc::Receiver<Result<String, onvif::Error>>>,
+    error: Option<String>,
+}
+
+/// Looks for ONVIF cameras every 10 s (each search takes 2 s).
+fn watch_ip_cameras() -> Arc<Mutex<Vec<onvif::Camera>>> {
+    let list = Arc::new(Mutex::new(Vec::new()));
+    let out = list.clone();
+    std::thread::Builder::new()
+        .name("ip-cameras".into())
+        .spawn(move || {
+            loop {
+                let found = onvif::discover(Duration::from_secs(2));
+                *out.lock() = found;
+                std::thread::sleep(Duration::from_secs(8));
+            }
+        })
+        .expect("spawn IP camera watcher");
+    list
+}
+
 fn watch_devices() -> Arc<Mutex<Vec<capture::DeviceInfo>>> {
     let list = Arc::new(Mutex::new(capture::devices()));
     let out = list.clone();

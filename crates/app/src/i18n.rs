@@ -112,7 +112,7 @@ fn status_in(l: Lang, s: &str) -> String {
     if l == Lang::En {
         return s.to_owned();
     }
-    const PARTS: [(&str, &str); 18] = [
+    const PARTS: [(&str, &str); 38] = [
         ("connection lost, retrying", "Verbindung verloren, neuer Versuch"),
         ("connecting", "verbindet"),
         (" (measured ", " (gemessen "),
@@ -131,6 +131,29 @@ fn status_in(l: Lang, s: &str) -> String {
         ("capture stopped", "Aufnahme angehalten"),
         ("the device didn't respond", "das Gerät hat nicht geantwortet"),
         (" fps", " fps"),
+        // Network streams
+        ("server not reachable", "Server nicht erreichbar"),
+        ("can't connect (check the address and that the sender is running)", "keine Verbindung (Adresse prüfen und ob der Sender läuft)"),
+        ("no answer from the server", "keine Antwort vom Server"),
+        ("stream not found on the server", "Stream auf dem Server nicht gefunden"),
+        ("the server wants a user name and password", "der Server verlangt Benutzername und Passwort"),
+        ("this kind of address isn't supported", "diese Art von Adresse wird nicht unterstützt"),
+        ("the server sent something that isn't a video stream", "der Server sendet keinen Videostream"),
+        ("stream has no video", "Stream enthält kein Video"),
+        ("stream ended", "Stream beendet"),
+        ("can't decode the video", "Video kann nicht dekodiert werden"),
+        ("can't convert the picture", "Bild kann nicht umgewandelt werden"),
+        ("stream error: ", "Stream-Fehler: "),
+        ("waiting for the sender on port ", "warte auf den Sender an Port "),
+        ("the sender stopped", "der Sender hat aufgehört"),
+        (" is used by another program", " wird von einem anderen Programm benutzt"),
+        // "port 9001 is used …" (after the line above that also has "port ")
+        ("port ", "Port "),
+        // IP cameras (ONVIF)
+        ("camera not reachable", "Kamera nicht erreichbar"),
+        ("wrong user name or password", "falscher Benutzername oder falsches Passwort"),
+        ("camera offers no video stream", "Kamera bietet keinen Videostream"),
+        ("camera answered unexpectedly", "Kamera hat unerwartet geantwortet"),
     ];
     let mut out = s.to_owned();
     for (en, de) in PARTS {
@@ -218,12 +241,34 @@ fn german(en: &str) -> Option<&'static str> {
 
         // Inputs tab
         "NDI sources on the network: {} (the list updates by itself)" => "NDI-Quellen im Netzwerk: {} (die Liste aktualisiert sich selbst)",
-        "NDI isn't available: {}. Cameras on this computer and test cameras still work." => {
-            "NDI ist nicht verfügbar: {}. Kameras an diesem Computer und Testkameras funktionieren weiterhin."
+        "NDI isn't available: {}. Cameras on this computer, network streams and test cameras still work." => {
+            "NDI ist nicht verfügbar: {}. Kameras an diesem Computer, Netzwerk-Streams und Testkameras funktionieren weiterhin."
         }
         "Cameras on this computer: {}" => "Kameras an diesem Computer: {}",
         "Cameras on this computer" => "Kameras an diesem Computer",
         "NDI sources" => "NDI-Quellen",
+        "Network stream (RTSP, SRT, RTMP)" => "Netzwerk-Stream (RTSP, SRT, RTMP)",
+        "Address" => "Adresse",
+        "SRT sender (phone, encoder) sends to this computer" => "SRT-Sender (Handy, Encoder) sendet an diesen Computer",
+        "Port" => "Port",
+        "IP cameras on the network (ONVIF): {}" => "IP-Kameras im Netzwerk (ONVIF): {}",
+        "IP cameras (ONVIF)" => "IP-Kameras (ONVIF)",
+        "{} (IP camera)" => "{} (IP-Kamera)",
+        "User name" => "Benutzername",
+        "Password" => "Passwort",
+        "Connect" => "Verbinden",
+        "Asking the camera…" => "Kamera wird gefragt …",
+        "The camera's login, as set in its web page. Jury Replay then asks it for its video stream." => {
+            "Die Anmeldung der Kamera, wie auf ihrer Webseite eingestellt. Jury Replay fragt sie dann nach ihrem Videostream."
+        }
+        "In the sender (e.g. Larix Broadcaster on a phone), enter one of these addresses:" => {
+            "Im Sender (z. B. Larix Broadcaster auf dem Handy) eine dieser Adressen eintragen:"
+        }
+        "This computer isn't connected to a network." => "Dieser Computer ist mit keinem Netzwerk verbunden.",
+        "Slot {} waits on the same port. Give each slot its own port." => {
+            "Platz {} wartet auf demselben Port. Jedem Platz einen eigenen Port geben."
+        }
+        "The address starts with rtsp://, srt:// or rtmp://" => "Die Adresse beginnt mit rtsp://, srt:// oder rtmp://",
         "{} (not connected)" => "{} (nicht angeschlossen)",
         "This camera is also chosen for slot {}. A camera can only feed one slot." => {
             "Diese Kamera ist auch für Platz {} gewählt. Eine Kamera kann nur einen Platz versorgen."
@@ -468,6 +513,12 @@ mod tests {
         assert_eq!(status_in(Lang::De, "1920x1080 UYVY 30.00 fps (measured 29.9)"), "1920x1080 UYVY 30,00 fps (gemessen 29,9)");
         assert_eq!(status_in(Lang::De, "connection lost, retrying"), "Verbindung verloren, neuer Versuch");
         assert_eq!(status_in(Lang::De, "camera not connected"), "Kamera nicht angeschlossen");
+        assert_eq!(status_in(Lang::De, "server not reachable"), "Server nicht erreichbar");
+        assert_eq!(status_in(Lang::De, "can't decode the video (VP8)"), "Video kann nicht dekodiert werden (VP8)");
+        assert_eq!(status_in(Lang::De, "H.264 SRT"), "H.264 SRT");
+        assert_eq!(status_in(Lang::De, "waiting for the sender on port 9001"), "warte auf den Sender an Port 9001");
+        assert_eq!(status_in(Lang::De, "port 9001 is used by another program"), "Port 9001 wird von einem anderen Programm benutzt");
+        assert_eq!(status_in(Lang::De, "wrong user name or password"), "falscher Benutzername oder falsches Passwort");
         assert_eq!(
             status_in(Lang::De, "no access to the camera (allow Jury Replay in System Settings → Privacy & Security → Camera)"),
             "kein Zugriff auf die Kamera (Jury Replay erlauben unter Systemeinstellungen → Datenschutz & Sicherheit → Kamera)"

@@ -28,7 +28,7 @@ use crossbeam_channel::{Receiver as ChanRx, Sender as ChanTx, TrySendError, boun
 use parking_lot::Mutex;
 
 mod source;
-pub use source::{CaptureStatus, DeviceSource, NdiSource, RawFrame, Source, SyntheticSource};
+pub use source::{CaptureStatus, DeviceSource, NdiSource, RawFrame, Source, StreamSource, SyntheticSource};
 
 /// Where an input's video comes from.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +40,8 @@ pub enum SourceKind {
     /// A capture device on this computer, by its ID (and name, to find it
     /// again if the ID changes).
     Device { id: String, name: String },
+    /// A network stream by its address (rtsp://, srt://, rtmp://).
+    Stream(String),
 }
 
 #[derive(Debug, Clone)]
@@ -292,6 +294,7 @@ impl Recorder {
                 }
                 // Opened on its capture thread; problems show as its status.
                 SourceKind::Device { id, name } => Ok(Box::new(DeviceSource::new(id, name))),
+                SourceKind::Stream(url) => Ok(Box::new(StreamSource::new(url))),
             };
             match source {
                 Ok(src) => running.push(spawn_input(running.len(), ic, src, cfg.clone(), stop.clone())),
