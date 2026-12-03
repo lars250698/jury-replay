@@ -1,0 +1,8 @@
+# Keeps the commit pins of the GitHub Actions in ci.yml current: a pull
+# request each month when a pinned action has a new release.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

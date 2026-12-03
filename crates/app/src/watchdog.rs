@@ -1,9 +1,12 @@
 //! Restart after a crash. The app normally runs as a child of itself: the
 //! parent only waits, and starts the app again if it ends without the
 //! operator quitting (a panic on the UI thread, or a crash). A quit ends with
-//! exit code 0, a bad command line or config path with 2, and being killed
-//! on purpose (Ctrl+C, kill, Force Quit) ends with a signal; none of these
-//! restarts.
+//! exit code 0 and a bad command line or config path with 2; neither
+//! restarts. On macOS, being killed on purpose (Ctrl+C, kill, Force Quit)
+//! ends with a signal and doesn't restart either. Windows has no signals:
+//! ending the app in Task Manager looks like any other unexpected exit, so it
+//! does restart; like after crashes, the watcher gives up after three such
+//! exits within a minute.
 //!
 //! Recording starts from scratch after a restart (the footage was in the
 //! crashed process), but the jury screen is back within seconds instead of

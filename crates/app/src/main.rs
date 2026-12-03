@@ -132,7 +132,7 @@ impl ReplayApp {
         }
         Ok(ReplayApp {
             updates: update::Updates::start(&cc.egui_ctx),
-            screen: JuryScreen::new(pipeline.slots.len()),
+            screen: JuryScreen::default(),
             pipeline,
             ndi: opts.ndi,
             ndi_info: opts.ndi_info,
@@ -199,7 +199,7 @@ impl ReplayApp {
         log::info("recording restarted with new settings (buffer cleared)");
         log_recording(&new, &self.pipeline);
         self.health.reset();
-        self.screen = JuryScreen::new(self.pipeline.slots.len());
+        self.screen = JuryScreen::default();
         self.enlarged = None;
         self.running = new.clone();
         self.config = new;

@@ -16,7 +16,7 @@ pub mod clock;
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use parking_lot::RwLock;
+use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 
 /// Metadata of one stored frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,29 +152,40 @@ impl Ring {
     }
 
     /// Make the arena at least `bytes` large. Growing keeps every stored frame:
-    /// they are copied, oldest first, to the start of the new arena. (Readers
-    /// wait during the copy; this only happens when an input's format changes.)
-    /// The memory is zero-initialised lazily by the OS, so resident memory grows
+    /// they are copied, oldest first, to the start of the new arena. The
+    /// memory is zero-initialised lazily by the OS, so resident memory grows
     /// only as frames are written. Never shrinks.
+    ///
+    /// Readers keep reading during the copy (a full 4 GB arena takes over a
+    /// second): it holds an upgradable lock, which shuts out only other
+    /// writers, and takes the exclusive lock just to swap in the new arena.
+    /// While the old and the new arena both exist, memory holds both.
     pub fn ensure_capacity(&self, bytes: usize) {
         if self.inner.read().arena.len() >= bytes {
             return;
         }
         let mut new_arena = vec![0u8; bytes];
-        let mut g = self.inner.write();
+        let g = self.inner.upgradable_read();
         if g.arena.len() >= bytes {
             return;
         }
+        let mut offsets = Vec::with_capacity(g.entries.len());
         let mut at = 0;
-        let Inner { arena, entries, .. } = &mut *g;
-        for e in entries.iter_mut() {
+        for e in &g.entries {
             let len = e.meta.len;
-            new_arena[at..at + len].copy_from_slice(&arena[e.offset..e.offset + len]);
-            e.offset = at;
+            new_arena[at..at + len].copy_from_slice(&g.arena[e.offset..e.offset + len]);
+            offsets.push(at);
             at += len;
         }
-        g.arena = new_arena;
+        // Nothing changed meanwhile: the upgradable lock kept writers out.
+        let mut g = RwLockUpgradableReadGuard::upgrade(g);
+        for (e, offset) in g.entries.iter_mut().zip(offsets) {
+            e.offset = offset;
+        }
+        // The old arena is freed after the lock is released.
+        let _old = std::mem::replace(&mut g.arena, new_arena);
         g.head = at;
+        drop(g);
     }
 
     pub fn capacity(&self) -> usize {

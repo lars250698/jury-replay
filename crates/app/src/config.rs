@@ -214,14 +214,21 @@ pub fn parse(text: &str) -> Result<Config, String> {
     Ok(c)
 }
 
-/// Write atomically: a crash mid-save never leaves a half-written file.
+/// Write atomically: a crash or power cut mid-save never leaves a
+/// half-written file. The new file is on disk before it replaces the old one.
 pub fn save(path: &Path, c: &Config) -> Result<(), String> {
+    use std::io::Write;
     let text = toml::to_string_pretty(c).map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()
+    };
+    write().map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 

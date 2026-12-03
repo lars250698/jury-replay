@@ -79,6 +79,8 @@ struct Params {
 
 struct TileTextures {
     size: (usize, usize, usize, usize),
+    /// Id of the picture the textures hold.
+    picture: u64,
     y: wgpu::Texture,
     u: wgpu::Texture,
     v: wgpu::Texture,
@@ -187,7 +189,12 @@ impl VideoRenderer {
         rs.renderer.write().callback_resources.insert(r);
     }
 
-    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tile: usize, img: &YuvImage) {
+    /// Put the picture in the tile's textures, unless they hold it already.
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tile: usize, picture: &playback::Picture) {
+        if self.tiles.get(&tile).is_some_and(|t| t.picture == picture.id) {
+            return;
+        }
+        let img: &YuvImage = &picture.image;
         let size = (img.width, img.height, img.chroma_width, img.chroma_height);
         if self.tiles.get(&tile).map(|t| t.size) != Some(size) {
             let mk = |w: usize, h: usize| {
@@ -222,9 +229,10 @@ impl VideoRenderer {
                     wgpu::BindGroupEntry { binding: 4, resource: params.as_entire_binding() },
                 ],
             });
-            self.tiles.insert(tile, TileTextures { size, y, u, v, params, bind_group });
+            self.tiles.insert(tile, TileTextures { size, picture: 0, y, u, v, params, bind_group });
         }
-        let t = &self.tiles[&tile];
+        let Some(t) = self.tiles.get_mut(&tile) else { return };
+        t.picture = picture.id;
         let write = |tex: &wgpu::Texture, data: &[u8], w: usize, h: usize| {
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
@@ -252,12 +260,15 @@ impl VideoRenderer {
     }
 }
 
-/// Paint callback for one tile. `frame` is set only when a new frame must be
-/// uploaded. `size` is the tile's size and `radius` its corner radius, both
-/// in points.
+/// Paint callback for one tile, given the picture to show every frame: it is
+/// uploaded only when the tile's textures hold a different one. (Tracking
+/// that here, not in the UI code, matters: a frame can be drawn without
+/// reaching the GPU, when egui discards a pass or the GPU skips a frame, and
+/// then this callback doesn't run.) `size` is the tile's size and `radius`
+/// its corner radius, both in points.
 pub struct TileCallback {
     pub tile: usize,
-    pub frame: Option<Arc<playback::Picture>>,
+    pub picture: Arc<playback::Picture>,
     pub dim: f32,
     pub size: egui::Vec2,
     pub radius: f32,
@@ -273,9 +284,7 @@ impl egui_wgpu::CallbackTrait for TileCallback {
         res: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let Some(r) = res.get_mut::<VideoRenderer>() else { return Vec::new() };
-        if let Some(img) = &self.frame {
-            r.upload(device, queue, self.tile, &img.image);
-        }
+        r.upload(device, queue, self.tile, &self.picture);
         let ppp = sd.pixels_per_point;
         r.set_params(queue, self.tile, self.dim, [self.size.x * ppp, self.size.y * ppp], self.radius * ppp);
         Vec::new()

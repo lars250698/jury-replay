@@ -299,10 +299,19 @@ impl Encoder {
 
     /// Encode planar YUV whose layout matches this encoder's subsampling.
     pub fn encode_planes(&mut self, img: &YuvImage, out: &mut Vec<u8>) -> Result<()> {
+        if img.width == 0 || img.height == 0 {
+            return Err(CodecError::InvalidFrame("zero size"));
+        }
         if img.chroma_height != self.sub.chroma_height(img.height)
             || img.chroma_width != img.width.div_ceil(2)
         {
             return Err(CodecError::InvalidFrame("plane layout does not match subsampling"));
+        }
+        // libjpeg-turbo reads whole planes of these sizes: shorter buffers
+        // would make it read past their end.
+        let chroma = img.chroma_width * img.chroma_height;
+        if img.y.len() < img.width * img.height || img.u.len() < chroma || img.v.len() < chroma {
+            return Err(CodecError::InvalidFrame("plane buffers smaller than the image"));
         }
         let (w, h) = (img.width as c_int, img.height as c_int);
         // SAFETY: pure size computation.
@@ -351,8 +360,8 @@ pub struct Decoder {
 
 impl Decoder {
     pub fn new() -> Result<Self> {
+        // FASTDCT is set per decode (see `decode`).
         let h = Handle::new(tj::TJINIT_TJINIT_DECOMPRESS as c_int)?;
-        h.set(tj::TJPARAM_TJPARAM_FASTDCT as c_int, 1)?;
         h.set(tj::TJPARAM_TJPARAM_FASTUPSAMPLE as c_int, 1)?;
         Ok(Decoder { h })
     }
@@ -374,6 +383,11 @@ impl Decoder {
     /// Decode to planar YUV at the given scale, reusing `out`'s buffers.
     pub fn decode(&mut self, jpeg: &[u8], scale: Scale, out: &mut YuvImage) -> Result<JpegInfo> {
         let info = self.info(jpeg)?;
+        // The fast IDCT only at full size. libjpeg-turbo before 3.2.1 (the
+        // version built from source on Windows) used it for scaled decoding
+        // too and got the chroma of 4:2:0 images wrong at 1/2: colours came
+        // out about four times too strong. 3.2.1 ignores it when scaling.
+        self.h.set(tj::TJPARAM_TJPARAM_FASTDCT as c_int, (scale == Scale::Full) as c_int)?;
         let sf = tj::tjscalingfactor { num: 1, denom: scale.denom() };
         // SAFETY: handle valid; 1/1, 1/2, 1/4 are supported scaling factors.
         if unsafe { tj::tj3SetScalingFactor(self.h.0, sf) } != 0 {
@@ -498,6 +512,48 @@ mod tests {
         assert_eq!((img.width, img.height), (480, 270));
     }
 
+    /// Scaled decoding keeps the colours: each chroma sample at 1/2 (1/4)
+    /// matches the average of the 2×2 (4×4) full-size samples it covers.
+    /// libjpeg-turbo before 3.2.1 got 4:2:0 chroma wrong at 1/2 with the
+    /// fast IDCT (colours about four times too strong).
+    #[test]
+    fn scaled_decode_keeps_the_colours() {
+        let (w, h) = (1920, 1080);
+        let src = test_uyvy(w, h);
+        let frame = UyvyFrame { width: w, height: h, stride: w * 2, data: &src };
+        let mut enc = Encoder::new(85, Subsampling::S420).unwrap();
+        let mut jpeg = Vec::new();
+        enc.encode_uyvy(&frame, &mut jpeg).unwrap();
+        let mut dec = Decoder::new().unwrap();
+        let mut full = YuvImage::default();
+        dec.decode(&jpeg, Scale::Full, &mut full).unwrap();
+        for (scale, f) in [(Scale::Half, 2), (Scale::Quarter, 4)] {
+            let mut small = YuvImage::default();
+            dec.decode(&jpeg, scale, &mut small).unwrap();
+            for (name, a, b) in [("Cb", &full.u, &small.u), ("Cr", &full.v, &small.v)] {
+                let mut diff = 0.0;
+                for y in 0..small.chroma_height {
+                    for x in 0..small.chroma_width {
+                        let mut sum = 0u32;
+                        for dy in 0..f {
+                            for dx in 0..f {
+                                sum += a[(y * f + dy) * full.chroma_width + x * f + dx] as u32;
+                            }
+                        }
+                        let avg = sum as f64 / (f * f) as f64;
+                        diff += (avg - b[y * small.chroma_width + x] as f64).abs();
+                    }
+                }
+                let mean = diff / (small.chroma_width * small.chroma_height) as f64;
+                assert!(mean < 3.0, "{name} at {scale:?} differs from full size by {mean:.1} on average");
+            }
+        }
+        // And decoding at full size again still works (FASTDCT is per decode).
+        let mut again = YuvImage::default();
+        dec.decode(&jpeg, Scale::Full, &mut again).unwrap();
+        assert_eq!(again.u, full.u);
+    }
+
     #[test]
     fn respects_stride_padding() {
         let (w, h, stride) = (64, 16, 64 * 2 + 32);
@@ -519,5 +575,25 @@ mod tests {
         let d = vec![0u8; 10];
         assert!(img.from_uyvy(&UyvyFrame { width: 3, height: 1, stride: 6, data: &d }, Subsampling::S422).is_err());
         assert!(img.from_uyvy(&UyvyFrame { width: 8, height: 2, stride: 16, data: &d }, Subsampling::S422).is_err());
+    }
+
+    #[test]
+    fn encode_planes_rejects_short_buffers() {
+        let mut enc = Encoder::new(85, Subsampling::S420).unwrap();
+        let mut out = Vec::new();
+        let ok = YuvImage {
+            width: 64,
+            height: 32,
+            chroma_width: 32,
+            chroma_height: 16,
+            y: vec![128; 64 * 32],
+            u: vec![128; 32 * 16],
+            v: vec![128; 32 * 16],
+        };
+        assert!(enc.encode_planes(&ok, &mut out).is_ok());
+        let short = YuvImage { v: vec![128; 10], ..ok.clone() };
+        assert!(enc.encode_planes(&short, &mut out).is_err());
+        let empty = YuvImage { y: Vec::new(), ..ok };
+        assert!(enc.encode_planes(&empty, &mut out).is_err());
     }
 }

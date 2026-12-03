@@ -58,15 +58,12 @@ pub struct ScreenSettings<'a> {
     pub problem: Option<&'a str>,
 }
 
-pub struct JuryScreen {
-    /// Picture id last uploaded per tile.
-    uploaded: Vec<Option<u64>>,
-}
+// Which picture each tile's textures hold is tracked by the video renderer
+// (video.rs), which only runs for frames that are actually drawn.
+#[derive(Default)]
+pub struct JuryScreen {}
 
 impl JuryScreen {
-    pub fn new(cameras: usize) -> Self {
-        JuryScreen { uploaded: vec![None; cameras] }
-    }
 
     /// Draw the whole screen; returns what the jury did with the mouse.
     pub fn show(
@@ -153,9 +150,7 @@ impl JuryScreen {
         painter.rect_filled(rect, 6.0, Color32::BLACK);
         let picture = v.tiles.get(idx).cloned().flatten();
         if let Some(p) = &picture {
-            let upload = (self.uploaded[idx] != Some(p.id)).then(|| p.clone());
-            self.uploaded[idx] = Some(p.id);
-            painter.add(egui_wgpu::Callback::new_paint_callback(rect, video::TileCallback { tile: idx, frame: upload, dim: 1.0, size: rect.size(), radius: 6.0 }));
+            painter.add(egui_wgpu::Callback::new_paint_callback(rect, video::TileCallback { tile: idx, picture: p.clone(), dim: 1.0, size: rect.size(), radius: 6.0 }));
         }
         let message = match () {
             _ if v.mode == Mode::Live && !cam.has_signal => Some(tr("No signal")),

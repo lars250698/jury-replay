@@ -22,8 +22,6 @@ use crate::update::{State as UpdateState, Updates};
 /// Pause after a wrong PIN, so guessing all PINs takes a while. Not a
 /// security measure: the PIN only keeps curious hands out.
 const PIN_WAIT: Duration = Duration::from_secs(1);
-/// Decode cache per input (playback's default), for the RAM estimate.
-const CACHE_MB: f64 = 160.0;
 
 const WARN: Color32 = Color32::from_rgb(240, 168, 30);
 const ERROR: Color32 = Color32::from_rgb(235, 90, 90);
@@ -457,6 +455,9 @@ impl Setup {
         ui.add_space(10.0);
         ui.label(RichText::new(tr("Memory estimate")).strong());
         let window = Duration::from_secs_f64(b.seconds);
+        // The figures recording and playback really use (see pipeline.rs).
+        let rec = recorder::RecorderConfig::default();
+        let cache_mb = playback::EngineConfig::default().cache_bytes_per_input as f64 / 1_048_576.0;
         let mut total = 0.0;
         egui::Grid::new("ram").num_columns(3).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
             ui.label(tr("Camera"));
@@ -474,11 +475,11 @@ impl Setup {
                     .and_then(|c| cx.health.inputs.get(c))
                     .and_then(|hl| hl.size.map(|(w, h)| (w, h, if hl.sized_fps > 0.0 { hl.sized_fps } else { 30.0 }, true)))
                     .unwrap_or((1920, 1080, 30.0, false));
-                let cap = buffer::capacity_for(w, h, fps, window, 0.15).min(4 << 30) as f64 / 1_048_576.0;
-                total += cap + CACHE_MB;
+                let cap = buffer::capacity_for(w, h, fps, window, rec.bytes_per_pixel).min(rec.max_bytes_per_input) as f64 / 1_048_576.0;
+                total += cap + cache_mb;
                 ui.label(format!("{}", i + 1));
                 ui.label(trf("{}×{} at {} fps{}", &[&w, &h, &num(fps, 0), &if known { "" } else { tr(" (assumed)") }]));
-                ui.label(trf("{} GB", &[&num((cap + CACHE_MB) / 1024.0, 2)]));
+                ui.label(trf("{} GB", &[&num((cap + cache_mb) / 1024.0, 2)]));
                 ui.end_row();
             }
         });
