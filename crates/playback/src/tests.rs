@@ -199,8 +199,11 @@ fn back_and_frame_steps() {
     assert_eq!(e.tick_at(T0).position, Some(T0 + 14_960 * MS));
     e.act_at(Action::Step(1), T0);
     assert_eq!(e.tick_at(T0).position, Some(T0 + 15_000 * MS));
-    let v = wait(&mut e, T0, "full-size frame on the focused camera", |v| {
+    // Each camera decodes on its own worker, so wait for both pictures (the
+    // other camera has no live picture to fall back on).
+    let v = wait(&mut e, T0, "full-size frame on the focused camera, a picture on the other", |v| {
         v.tiles[0].as_ref().is_some_and(|p| p.scale == Scale::Full && p.seq.is_some())
+            && v.tiles[1].as_ref().is_some_and(|p| p.seq.is_some())
     });
     assert_eq!(v.tiles[1].as_ref().unwrap().scale, Scale::Half);
 }
