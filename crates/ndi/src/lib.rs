@@ -7,9 +7,13 @@
 //! Search order for the library:
 //! 1. `JURY_REPLAY_NDI_LIB` (full path to the library file; when set, only
 //!    this file is tried)
-//! 2. `NDI_RUNTIME_DIR_V6` + platform library name (set by the NDI runtime installer)
-//! 3. Platform defaults (NDI SDK and runtime install locations)
-//! 4. The bare library name (system loader search path)
+//! 2. The copy that comes with the app: next to the executable (Windows) or
+//!    in the bundle's `Contents/Frameworks` (macOS). NDI asks apps to use
+//!    their own copy, so an older NDI installed on the computer can't get
+//!    in the way.
+//! 3. `NDI_RUNTIME_DIR_V6` + platform library name (set by the NDI runtime installer)
+//! 4. Platform defaults (NDI SDK and runtime install locations)
+//! 5. The bare library name (system loader search path)
 
 mod sys;
 
@@ -51,27 +55,24 @@ fn candidates() -> Vec<PathBuf> {
     if let Some(p) = std::env::var_os("JURY_REPLAY_NDI_LIB") {
         return vec![PathBuf::from(p)];
     }
+    // The app's own copy (see packaging/README.md).
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        #[cfg(target_os = "macos")]
+        v.push(dir.join("../Frameworks").join(LIB_NAME));
+        v.push(dir.join(LIB_NAME));
+    }
     if let Some(d) = std::env::var_os("NDI_RUNTIME_DIR_V6") {
         v.push(PathBuf::from(d).join(LIB_NAME));
     }
     #[cfg(target_os = "macos")]
     {
-        // Bundled next to the executable (packaged app: Contents/MacOS or Contents/Frameworks).
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(dir) = exe.parent() {
-                v.push(dir.join(LIB_NAME));
-                v.push(dir.join("../Frameworks").join(LIB_NAME));
-            }
         v.push("/Library/NDI SDK for Apple/lib/macOS/libndi.dylib".into());
         v.push("/usr/local/lib/libndi.dylib".into());
     }
     #[cfg(target_os = "windows")]
     {
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(dir) = exe.parent()
-        {
-            v.push(dir.join(LIB_NAME));
-        }
         // Where the NDI 6 Runtime (also installed by NDI Tools) and the SDK
         // put the library, in case NDI_RUNTIME_DIR_V6 isn't set for this user.
         let pf = std::env::var_os("ProgramFiles").map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);

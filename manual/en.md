@@ -2,7 +2,7 @@
 
 *Deutsche Fassung: [de.md](de.md)*
 
-Jury Replay records up to four camera feeds from vMix (over NDI) and lets
+Jury Replay records up to four camera feeds from vMix (over NDI®) and lets
 the jury look back at a lift: pause, jump back, slow motion, step frame by
 frame, enlarge one camera. Recording never stops while the jury watches.
 
@@ -81,18 +81,18 @@ itself.
 
 ### Installing
 
-1. Install the **NDI Runtime** (free, from ndi.video/tools; it comes with
-   NDI Tools). Without it Jury Replay can't receive the cameras and says so
-   on the jury screen.
-2. Download the installer for your system from the project's **Releases**
-   page on GitHub (github.com/lars250698/jury-replay/releases) and install
-   it:
-   - **macOS:** open the `.dmg` and drag *Jury Replay* to *Applications*.
-     The first time, right-click it → **Open** → **Open** (macOS asks once
-     because the app isn't from the App Store).
-   - **Windows:** run `Jury-Replay-…-windows-x64-setup.exe`. If Windows says
-     "Windows protected your PC", click **More info** → **Run anyway** (once).
-     It installs for the current user and adds a Start-menu entry.
+Download the installer for your system from the project's **Releases**
+page on GitHub (github.com/lars250698/jury-replay/releases) and install it.
+NDI comes with Jury Replay; nothing else needs to be installed.
+
+- **macOS:** open the `.dmg` and drag *Jury Replay* to *Applications*.
+  The first time, right-click it → **Open** → **Open** (macOS asks once
+  because the app isn't from the App Store). The `.dmg` also holds the
+  licence agreement.
+- **Windows:** run `Jury-Replay-…-windows-x64-setup.exe`. If Windows says
+  "Windows protected your PC", click **More info** → **Run anyway** (once).
+  The installer shows the licence agreement, then installs for the current
+  user and adds a Start-menu entry.
 
 ### Starting
 
@@ -116,6 +116,9 @@ The settings panel opens on the right; the jury screen stays usable on the
 left. Changes are saved when you press **Done**.
 
 ### Inputs
+
+At the top: how many NDI sources are on the network, and NDI's trademark
+notice with a link to ndi.video.
 
 One block per camera slot (1–4):
 
@@ -192,7 +195,7 @@ frame rate, dropped frames, buffer fill, signal losses and restarts.
 | A source is *(not on the network)* | Same as above. The name must match what vMix sends. |
 | One camera is a little ahead of the others | Inputs → raise **Sync offset** on that camera until it matches the others. |
 | The buffer holds less than its length | Diagnostics says "holds X of Y s". Right after starting it's still filling. Otherwise it grows by itself. |
-| The jury screen says **NDI isn't installed** | Install the NDI Runtime (see *Installing*), then start Jury Replay again. |
+| The jury screen says **NDI couldn't be loaded** | Part of the installation is missing. Install Jury Replay again (see *Installing*), then start it again. |
 | Something else | Diagnostics → **Show the log folder** and send the newest log file. It lists every signal loss, format change and error with the time. |
 
 ### Where things are kept
@@ -203,3 +206,8 @@ frame rate, dropped frames, buffer fill, signal losses and restarts.
 | Logs (the newest 20 runs) | `…/jury-replay/logs/` | `…\jury-replay\logs\` |
 
 The recording itself lives only in memory; nothing is written to disk.
+
+---
+
+NDI® is a registered trademark of Vizrt NDI AB. Jury Replay includes the
+NDI runtime; more about NDI at [ndi.video](https://ndi.video).

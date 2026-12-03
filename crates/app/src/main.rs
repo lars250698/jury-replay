@@ -336,7 +336,7 @@ impl eframe::App for ReplayApp {
         // Cameras set to NDI sources can't be received without the runtime.
         let ndi_missing = self.ndi.is_none() && self.running.active_inputs().iter().any(|s| s.source != SYNTHETIC);
         let problem = ndi_missing.then(|| {
-            i18n::tr("NDI isn't installed on this computer, so the cameras can't be received.\nInstall the NDI Runtime (ndi.video/tools), then start Jury Replay again.")
+            i18n::tr("NDI couldn't be loaded, so the cameras can't be received.\nInstall Jury Replay again, then start it again.")
         });
         let settings = jury::ScreenSettings {
             window: self.running.window(),

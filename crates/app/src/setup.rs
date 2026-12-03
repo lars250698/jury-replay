@@ -306,6 +306,11 @@ impl Setup {
             Ok(_) => ui.label(trf("NDI sources on the network: {} (the list updates by itself)", &[&found.len()])),
             Err(e) => ui.colored_label(ERROR, trf("NDI isn't available: {}. Only test cameras can be used.", &[e])),
         };
+        // NDI's licence asks for this notice and link where sources are chosen.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr("NDI® is a registered trademark of Vizrt NDI AB.")).weak());
+            ui.hyperlink_to("ndi.video", "https://ndi.video");
+        });
         ui.add_space(4.0);
         for i in 0..self.draft.inputs.len() {
             egui::Frame::group(ui.style()).inner_margin(10).show(ui, |ui| {

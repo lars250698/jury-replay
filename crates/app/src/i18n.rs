@@ -141,8 +141,8 @@ fn status_in(l: Lang, s: &str) -> String {
 fn german(en: &str) -> Option<&'static str> {
     Some(match en {
         // Jury screen
-        "NDI isn't installed on this computer, so the cameras can't be received.\nInstall the NDI Runtime (ndi.video/tools), then start Jury Replay again." => {
-            "NDI ist auf diesem Computer nicht installiert, daher kommen keine Kamerabilder an.\nNDI Runtime installieren (ndi.video/tools), dann Jury Replay neu starten."
+        "NDI couldn't be loaded, so the cameras can't be received.\nInstall Jury Replay again, then start it again." => {
+            "NDI konnte nicht geladen werden, daher kommen keine Kamerabilder an.\nJury Replay neu installieren, dann neu starten."
         }
         "No cameras are set up yet.\nClick Settings (top right) to choose them." => {
             "Noch keine Kameras eingerichtet.\nZum Auswählen oben rechts auf Einstellungen klicken."
@@ -208,6 +208,7 @@ fn german(en: &str) -> Option<&'static str> {
         // Inputs tab
         "NDI sources on the network: {} (the list updates by itself)" => "NDI-Quellen im Netzwerk: {} (die Liste aktualisiert sich selbst)",
         "NDI isn't available: {}. Only test cameras can be used." => "NDI ist nicht verfügbar: {}. Nur Testkameras sind möglich.",
+        "NDI® is a registered trademark of Vizrt NDI AB." => "NDI® ist eine eingetragene Marke der Vizrt NDI AB.",
         "Camera slot {}" => "Kameraplatz {}",
         "Enabled" => "Aktiv",
         "Source" => "Quelle",

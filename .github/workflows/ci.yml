@@ -67,6 +67,31 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked
+      # The installers carry the NDI library (packaging/README.md). Always the
+      # latest NDI 6 SDK, as NDI's licence asks.
+      - name: NDI SDK (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 20
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ndi-sdk.pkg" "https://downloads.ndi.tv/SDK/NDI_SDK_Mac/Install_NDI_SDK_v6_Apple.pkg"
+          sudo installer -pkg "$RUNNER_TEMP/ndi-sdk.pkg" -target /
+      - name: NDI SDK (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 20
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $exe = "$env:RUNNER_TEMP\ndi-sdk.exe"
+          $log = "$env:RUNNER_TEMP\ndi-sdk-install.log"
+          Invoke-WebRequest "https://downloads.ndi.tv/SDK/NDI_SDK/NDI%206%20SDK.exe" -OutFile $exe
+          # Wait for the installer itself only: Start-Process -Wait also waits
+          # for anything it leaves running and then never returns.
+          $p = Start-Process -PassThru -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$log`""
+          $null = $p.Handle  # keeps the exit code readable after it exits
+          $done = $p.WaitForExit(10 * 60 * 1000)
+          if (Test-Path $log) { Get-Content $log -Tail 30 }
+          if (-not $done) { throw "The NDI SDK installer didn't finish within 10 minutes (log above)" }
+          if ($p.ExitCode -ne 0) { throw "The NDI SDK installer failed with exit code $($p.ExitCode)" }
+          packaging/stage-ndi.ps1
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |

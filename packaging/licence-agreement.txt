@@ -1,0 +1,55 @@
+JURY REPLAY - LICENCE AGREEMENT
+
+Jury Replay, copyright (C) 2026 Lars Eppinger. All rights reserved.
+
+By installing or using Jury Replay you agree to this agreement. If you
+don't agree, don't install or use it.
+
+
+1. USE
+
+You may install and use Jury Replay on your own computers.
+
+
+2. NO WARRANTY, NO LIABILITY
+
+Jury Replay is provided "as is", without warranty of any kind, express or
+implied, including the warranties of merchantability, fitness for a
+particular purpose and non-infringement. To the extent permitted by
+applicable law, the authors are not liable for any damages arising from
+its use.
+
+
+3. NDI SOFTWARE INCLUDED WITH JURY REPLAY
+
+Jury Replay includes the NDI(R) runtime library of Vizrt NDI AB ("NDI").
+NDI(R) is a registered trademark of Vizrt NDI AB. More about NDI:
+https://ndi.video
+
+The NDI software is copyright (C) Vizrt NDI AB (formerly NDI, Inc.).
+All rights reserved. Its third-party licences are in the file installed
+next to the NDI library (libndi_licenses.txt on macOS,
+Processing.NDI.Lib.Licenses.txt on Windows).
+
+For the NDI software, and for the NDI SDK, NDI products and the
+protocols they use, you may not, and may not let anyone else:
+
+ a) modify them or any part of them;
+ b) reverse engineer, disassemble or recompile them or any part of them,
+    or any protocols they use, whether transmitted or received over a
+    network or used inside the computer (physical or virtual) they run
+    on, or attempt to do so;
+ c) circumvent any technical limitations in them;
+ d) remove, obscure or alter any proprietary notices or labels contained
+    on or within them.
+
+NDI and its licensors give no warranty of any kind for the NDI software;
+all warranties on their behalf are disclaimed. To the extent permitted by
+applicable law, neither NDI nor its licensors are liable for any damages,
+whether direct, indirect, incidental or consequential, arising from the
+use of Jury Replay or the NDI software.
+
+You will comply fully with all relevant export laws and regulations of
+the United States, so that Jury Replay and the NDI software, or any part
+of them, are not exported, directly or indirectly, in violation of
+United States law.

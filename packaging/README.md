@@ -1,8 +1,7 @@
 # Packaging
 
-Installers for the people at the meet. The NDI runtime is **not** bundled
-(its licence wants it installed separately); the app explains on screen when
-it is missing.
+Installers for the people at the meet. They carry the NDI library, so
+nothing else has to be installed (see *NDI inside the installers*).
 
 ## Automatic (GitHub Actions)
 
@@ -25,7 +24,7 @@ them from the run's **Artifacts**:
    git push origin v0.2.0
    ```
 3. CI checks that the tag matches the version, runs clippy and the tests,
-   builds both installers and creates a **draft release** "Jury Replay
+   builds both installers with the latest NDI 6 SDK and creates a **draft release** "Jury Replay
    v0.2.0" with the DMG and the Windows installer attached and notes listing
    the commits since the last release.
 4. On GitHub → **Releases**, open the draft, adjust the notes if you like,
@@ -38,24 +37,57 @@ built.
 
 Once: `cargo install cargo-packager --locked`.
 
+Both need the NDI 6 SDK installed
+(https://ndi.video/for-developers/ndi-sdk/): its library goes into the
+installer.
+
 **macOS** (needs Homebrew's `jpeg-turbo` and `pkgconf`):
 
 ```bash
 packaging/package-macos.sh
 ```
 
-Writes `target/packages/Jury Replay.app` and the `.dmg`.
+Writes `target/packages/Jury Replay.app` (with the NDI library in
+`Contents/Frameworks`) and the `.dmg`.
 
 **Windows** (needs Rust with MSVC, CMake and NASM on the `PATH`):
 
 ```powershell
+packaging\stage-ndi.ps1
 cargo packager --release -p app -f nsis
 ```
+
+`stage-ndi.ps1` copies the NDI library from the SDK into `target\ndi\`;
+without it the installer would be built without NDI.
 
 Writes `target\packages\Jury Replay_<version>_x64-setup.exe`. The installer
 installs for the current user (no administrator rights), in English or
 German, with a Start-menu entry and an uninstaller. cargo-packager downloads
 NSIS by itself.
+
+## NDI inside the installers
+
+The NDI SDK licence allows shipping the NDI library with the app, and NDI's
+documentation asks apps to keep their own copy in the app folder rather
+than rely on one installed on the computer. In return:
+
+- **Licence agreement:** `packaging/licence-agreement.txt` carries the
+  terms NDI requires (section 3 d of the SDK licence agreement). The Windows
+  installer shows it before installing; the DMG contains it.
+- **Notice and link:** "NDI® is a registered trademark of Vizrt NDI AB" and
+  a link to ndi.video, on the Inputs tab (where sources are chosen) and in
+  the manuals.
+- **Third-party licences:** NDI's licence file sits next to the library
+  (`libndi_licenses.txt` / `Processing.NDI.Lib.Licenses.txt`).
+- **Up to date:** releases must carry the latest NDI version. CI downloads
+  the current NDI 6 SDK on every packaging run, so that's automatic; when
+  packaging by hand, update the SDK first.
+- **Never commit** the NDI library or other SDK files to this repository:
+  the licence only allows passing them on inside the app.
+
+The app looks for its own copy first (next to the exe on Windows,
+`Contents/Frameworks` on macOS), then for an NDI installed on the computer
+(which is what `cargo run` uses during development).
 
 ## Signing
 
@@ -70,7 +102,8 @@ To sign:
 - **macOS:** with an Apple Developer ID, run
   `MACOS_SIGNING_IDENTITY="Developer ID Application: Name (TEAMID)" packaging/package-macos.sh`,
   then notarize the `.dmg` with `xcrun notarytool submit … --wait` and
-  `xcrun stapler staple`.
+  `xcrun stapler staple`. The bundled `libndi.dylib` is signed along with
+  the app.
 - **Windows:** with a code-signing certificate, sign the `.exe` with
   `signtool sign /fd sha256 /tr <timestamp-url> /td sha256 …`, or set
   cargo-packager's `windows.signing-command`.

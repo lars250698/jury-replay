@@ -52,6 +52,12 @@ before-packaging-command = "cargo build --release -p app"
 out-dir = "../../target/packages"
 formats = ["app", "nsis"]
 binaries = [{ path = "jury-replay", main = true }]
+# Shown by the Windows installer before installing; also in the DMG.
+license-file = "../../packaging/licence-agreement.txt"
+# Windows: the NDI library and its licences go next to the exe; stage them
+# first with packaging/stage-ndi.ps1 (macOS: package-macos.sh puts them in
+# Contents/Frameworks itself, so target/ndi stays empty there).
+resources = ["../../packaging/licence-agreement.txt", "../../target/ndi/*"]
 
 [package.metadata.packager.macos]
 minimum-system-version = "13.0"
