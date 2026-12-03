@@ -2,7 +2,8 @@
 
 *Deutsche Fassung: [de.md](de.md)*
 
-Jury Replay records up to four camera feeds from vMix (over NDI®) and lets
+Jury Replay records up to four camera feeds, from vMix (over NDI®) or from
+cameras connected to the computer, and lets
 the jury look back at a lift: pause, jump back, slow motion, step frame by
 frame, enlarge one camera. Recording never stops while the jury watches.
 
@@ -155,16 +156,26 @@ left. Changes are saved when you press **Done**.
 
 ### Inputs
 
-At the top: how many NDI sources are on the network, and NDI's trademark
-notice with a link to ndi.video.
+At the top: how many NDI sources are on the network, how many cameras are
+connected to this computer, and NDI's trademark notice with a link to
+ndi.video.
 
 One block per camera slot (1–4):
 
 - **Enabled:** whether the slot is used.
-- **Source:** an NDI source from the network (the list updates by itself),
-  *Test camera (generated)* for trying things without vMix, or *None*.
-  A source that is saved but not on the network right now is marked
-  *(not on the network)*; Jury Replay connects as soon as it appears.
+- **Source:** a camera connected to this computer (webcam or capture
+  device, listed under *Cameras on this computer*), an NDI source from the
+  network (under *NDI sources*), *Test camera (generated)* for trying
+  things without vMix, or *None*. Both lists update by themselves.
+  A source that is saved but missing right now is marked
+  *(not on the network)* or *(not connected)*; Jury Replay connects as soon
+  as it is back. A camera on this computer can feed only one slot.
+- **Camera access:** the first time a camera on this computer is used,
+  the system may ask whether Jury Replay may use the camera. Answer
+  **Allow** (on macOS: **OK**). If access was refused, the slot's line says
+  so and where to allow it (macOS: *System Settings → Privacy & Security →
+  Camera*; Windows: *Settings → Privacy & security → Camera*, "Let desktop
+  apps access your camera").
 - **Label:** the name shown on the camera (for example "Front", "Side left").
 - **Sync offset:** shows this camera later by the given time (0–5000 ms),
   live and in replay, so all cameras show the same moment. Only needed if
@@ -237,6 +248,9 @@ shows whether a newer version is available (see *Updating*).
 |---|---|
 | A camera shows **No signal** | Check that vMix is sending that output over NDI and the network cable. Jury Replay reconnects by itself when the signal comes back. |
 | A source is *(not on the network)* | Same as above. The name must match what vMix sends. |
+| A camera on this computer is *(not connected)* or shows **No signal (camera not connected)** | Check its USB or HDMI cable and that it's switched on. Jury Replay starts it again by itself once it's back. |
+| **No signal (no access to the camera …)** | The system doesn't let Jury Replay use the camera. Allow it where the message says, then restart Jury Replay. |
+| **No signal (camera in use by another program)** | Close the other program (video calls, camera app, OBS …). Jury Replay tries again every second. |
 | One camera is a little ahead of the others | Inputs → raise **Sync offset** on that camera until it matches the others. |
 | The buffer holds less than its length | Diagnostics says "holds X of Y s". Right after starting it's still filling. Otherwise it grows by itself. |
 | The jury screen says **NDI couldn't be loaded** | Part of the installation is missing. Install Jury Replay again (see *Installing*), then start it again. |

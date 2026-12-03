@@ -29,6 +29,8 @@ impl Pipeline {
                 let s = &cfg.inputs[i];
                 let source = if s.source == SYNTHETIC {
                     SourceKind::Synthetic { width: 1920, height: 1080, fps: 30, camera: i as u8 + 1 }
+                } else if let Some(id) = config::device_id(&s.source) {
+                    SourceKind::Device { id: id.to_owned(), name: s.device_name.clone() }
                 } else {
                     SourceKind::Ndi(s.source.clone())
                 };
@@ -78,6 +80,8 @@ pub fn label(cfg: &Config, i: usize) -> String {
         s.label.trim().to_owned()
     } else if s.source == SYNTHETIC {
         trf("Test camera {}", &[&(i + 1)])
+    } else if config::device_id(&s.source).is_some() {
+        if s.device_name.trim().is_empty() { trf("Camera {}", &[&(i + 1)]) } else { s.device_name.trim().to_owned() }
     } else if !s.source.is_empty() {
         config::short_name(&s.source)
     } else {

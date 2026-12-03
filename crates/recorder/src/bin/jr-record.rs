@@ -133,6 +133,7 @@ fn main() {
             label: match &s {
                 SourceKind::Ndi(n) => n.clone(),
                 SourceKind::Synthetic { camera, .. } => format!("synthetic {camera}"),
+                SourceKind::Device { name, .. } => name.clone(),
             },
             source: s,
         })

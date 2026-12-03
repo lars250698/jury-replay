@@ -112,7 +112,7 @@ fn status_in(l: Lang, s: &str) -> String {
     if l == Lang::En {
         return s.to_owned();
     }
-    const PARTS: [(&str, &str); 9] = [
+    const PARTS: [(&str, &str); 18] = [
         ("connection lost, retrying", "Verbindung verloren, neuer Versuch"),
         ("connecting", "verbindet"),
         (" (measured ", " (gemessen "),
@@ -121,6 +121,15 @@ fn status_in(l: Lang, s: &str) -> String {
         ("encoder error: ", "Kodierfehler: "),
         (" synthetic ", " generiert "),
         ("NDI runtime not available", "NDI-Laufzeit nicht verfügbar"),
+        ("camera not connected", "Kamera nicht angeschlossen"),
+        ("no access to the camera", "kein Zugriff auf die Kamera"),
+        ("allow Jury Replay in System Settings → Privacy & Security → Camera", "Jury Replay erlauben unter Systemeinstellungen → Datenschutz & Sicherheit → Kamera"),
+        ("allow desktop apps in Settings → Privacy & security → Camera", "Desktop-Apps erlauben unter Einstellungen → Datenschutz und Sicherheit → Kamera"),
+        ("camera in use by another program", "Kamera wird von einem anderen Programm benutzt"),
+        ("camera offers no usable picture format", "Kamera bietet kein verwendbares Bildformat"),
+        ("camera error: ", "Kamerafehler: "),
+        ("capture stopped", "Aufnahme angehalten"),
+        ("the device didn't respond", "das Gerät hat nicht geantwortet"),
         (" fps", " fps"),
     ];
     let mut out = s.to_owned();
@@ -209,7 +218,16 @@ fn german(en: &str) -> Option<&'static str> {
 
         // Inputs tab
         "NDI sources on the network: {} (the list updates by itself)" => "NDI-Quellen im Netzwerk: {} (die Liste aktualisiert sich selbst)",
-        "NDI isn't available: {}. Only test cameras can be used." => "NDI ist nicht verfügbar: {}. Nur Testkameras sind möglich.",
+        "NDI isn't available: {}. Cameras on this computer and test cameras still work." => {
+            "NDI ist nicht verfügbar: {}. Kameras an diesem Computer und Testkameras funktionieren weiterhin."
+        }
+        "Cameras on this computer: {}" => "Kameras an diesem Computer: {}",
+        "Cameras on this computer" => "Kameras an diesem Computer",
+        "NDI sources" => "NDI-Quellen",
+        "{} (not connected)" => "{} (nicht angeschlossen)",
+        "This camera is also chosen for slot {}. A camera can only feed one slot." => {
+            "Diese Kamera ist auch für Platz {} gewählt. Eine Kamera kann nur einen Platz versorgen."
+        }
         "NDI® is a registered trademark of Vizrt NDI AB." => "NDI® ist eine eingetragene Marke der Vizrt NDI AB.",
 
         // Updates
@@ -449,6 +467,12 @@ mod tests {
         assert_eq!(num_short_in(Lang::De, 0.25), "0,25");
         assert_eq!(status_in(Lang::De, "1920x1080 UYVY 30.00 fps (measured 29.9)"), "1920x1080 UYVY 30,00 fps (gemessen 29,9)");
         assert_eq!(status_in(Lang::De, "connection lost, retrying"), "Verbindung verloren, neuer Versuch");
+        assert_eq!(status_in(Lang::De, "camera not connected"), "Kamera nicht angeschlossen");
+        assert_eq!(
+            status_in(Lang::De, "no access to the camera (allow Jury Replay in System Settings → Privacy & Security → Camera)"),
+            "kein Zugriff auf die Kamera (Jury Replay erlauben unter Systemeinstellungen → Datenschutz & Sicherheit → Kamera)"
+        );
+        assert_eq!(status_in(Lang::De, "1920x1080 MJPG 30.00 fps (measured 30.0)"), "1920x1080 MJPG 30,00 fps (gemessen 30,0)");
         assert_eq!(num_in(Lang::En, 1.25, 1), "1.2");
         assert_eq!(status_in(Lang::En, "connecting"), "connecting");
     }

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, Event, Key, RichText};
 use parking_lot::Mutex;
 
-use crate::config::{BACK_RANGE, Config, QUALITY_RANGE, SECONDS_RANGE, SLOW_RATES, SYNTHETIC};
+use crate::config::{self, BACK_RANGE, Config, QUALITY_RANGE, SECONDS_RANGE, SLOW_RATES, SYNTHETIC};
 use crate::diag::Health;
 use crate::i18n::{self, num, num_short, tr, trf};
 use crate::keys::{Command, KeyMap, key_text};
@@ -105,6 +105,8 @@ pub struct Setup {
     /// "Install and restart?" is showing.
     confirm_update: bool,
     sources: Option<Arc<Mutex<Vec<String>>>>,
+    /// Capture devices on this computer, kept up to date in the background.
+    devices: Option<Arc<Mutex<Vec<capture::DeviceInfo>>>>,
 }
 
 impl Setup {
@@ -120,6 +122,7 @@ impl Setup {
             confirm_close: false,
             confirm_update: false,
             sources: None,
+            devices: None,
         }
     }
 
@@ -135,6 +138,9 @@ impl Setup {
             && let Some(ndi) = ndi
         {
             self.sources = Some(watch_sources(ndi.clone()));
+        }
+        if self.devices.is_none() {
+            self.devices = Some(watch_devices());
         }
     }
 
@@ -361,10 +367,12 @@ impl Setup {
 
     fn inputs_tab(&mut self, ui: &mut egui::Ui, cx: &Context<'_>) {
         let found: Vec<String> = self.sources.as_ref().map(|s| s.lock().clone()).unwrap_or_default();
+        let devices: Vec<capture::DeviceInfo> = self.devices.as_ref().map(|d| d.lock().clone()).unwrap_or_default();
         match cx.ndi_info {
             Ok(_) => ui.label(trf("NDI sources on the network: {} (the list updates by itself)", &[&found.len()])),
-            Err(e) => ui.colored_label(ERROR, trf("NDI isn't available: {}. Only test cameras can be used.", &[e])),
+            Err(e) => ui.colored_label(ERROR, trf("NDI isn't available: {}. Cameras on this computer and test cameras still work.", &[e])),
         };
+        ui.label(trf("Cameras on this computer: {}", &[&devices.len()]));
         // NDI's licence asks for this notice and link where sources are chosen.
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(tr("NDI® is a registered trademark of Vizrt NDI AB.")).weak());
@@ -379,6 +387,9 @@ impl Setup {
                     c.inputs[i].label.clear();
                     pipeline::label(&c, i)
                 };
+                // Another slot with the same camera (a device can't feed two).
+                let twin = config::device_id(&self.draft.inputs[i].source)
+                    .and_then(|_| (0..self.draft.inputs.len()).find(|&j| j != i && self.draft.inputs[j].source == self.draft.inputs[i].source));
                 let slot = &mut self.draft.inputs[i];
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(trf("Camera slot {}", &[&(i + 1)])).strong().size(17.0));
@@ -389,16 +400,42 @@ impl Setup {
                     let shown = match slot.source.as_str() {
                         "" => tr("None").to_owned(),
                         SYNTHETIC => tr("Test camera (generated)").to_owned(),
+                        s if config::device_id(s).is_some() => {
+                            let id = config::device_id(s).unwrap_or_default();
+                            match capture::find(&devices, id, &slot.device_name) {
+                                Some(d) => d.name.clone(),
+                                None if slot.device_name.is_empty() => trf("{} (not connected)", &[&tr("Camera")]),
+                                None => trf("{} (not connected)", &[&slot.device_name]),
+                            }
+                        }
                         s if found.iter().any(|f| f == s) => s.to_owned(),
                         s => trf("{} (not on the network)", &[&s]),
                     };
                     egui::ComboBox::from_id_salt(("source", i)).width(380.0).selected_text(shown).show_ui(ui, |ui| {
                         ui.selectable_value(&mut slot.source, String::new(), tr("None"));
                         ui.selectable_value(&mut slot.source, SYNTHETIC.to_owned(), tr("Test camera (generated)"));
-                        for f in &found {
-                            ui.selectable_value(&mut slot.source, f.clone(), f);
+                        if !devices.is_empty() {
+                            ui.separator();
+                            ui.label(RichText::new(tr("Cameras on this computer")).weak());
+                            for d in &devices {
+                                let value = format!("{}{}", config::DEVICE_PREFIX, d.id);
+                                if ui.selectable_label(slot.source == value, &d.name).clicked() {
+                                    slot.source = value;
+                                    slot.device_name = d.name.clone();
+                                }
+                            }
+                        }
+                        if !found.is_empty() {
+                            ui.separator();
+                            ui.label(RichText::new(tr("NDI sources")).weak());
+                            for f in &found {
+                                ui.selectable_value(&mut slot.source, f.clone(), f);
+                            }
                         }
                     });
+                    if config::device_id(&slot.source).is_none() {
+                        slot.device_name.clear();
+                    }
                     ui.end_row();
                     ui.label(tr("Label"));
                     ui.add(egui::TextEdit::singleline(&mut slot.label).hint_text(default_label).desired_width(380.0));
@@ -410,6 +447,9 @@ impl Setup {
                     });
                     ui.end_row();
                 });
+                if let Some(j) = twin {
+                    ui.colored_label(WARN, trf("This camera is also chosen for slot {}. A camera can only feed one slot.", &[&(j + 1)]));
+                }
                 // Status of what's recording in this slot now.
                 if let Some(e) = &cx.pipeline.errors[i] {
                     ui.colored_label(ERROR, trf("Not recording: {}", &[&i18n::status(e)]));
@@ -747,6 +787,23 @@ fn watch_sources(ndi: ndi::Ndi) -> Arc<Mutex<Vec<String>>> {
             }
         })
         .expect("spawn NDI source watcher");
+    list
+}
+
+/// Keeps the list of capture devices on this computer up to date in the
+/// background (it changes when one is plugged in or out).
+fn watch_devices() -> Arc<Mutex<Vec<capture::DeviceInfo>>> {
+    let list = Arc::new(Mutex::new(capture::devices()));
+    let out = list.clone();
+    std::thread::Builder::new()
+        .name("capture-devices".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                *out.lock() = capture::devices();
+            }
+        })
+        .expect("spawn capture device watcher");
     list
 }
 

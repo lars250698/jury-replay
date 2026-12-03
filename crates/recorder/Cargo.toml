@@ -12,6 +12,7 @@ path = "src/bin/jr-record.rs"
 
 [dependencies]
 buffer = { path = "../buffer" }
+capture = { path = "../capture" }
 codec = { path = "../codec" }
 ndi = { path = "../ndi" }
 testsrc = { path = "../testsrc" }
