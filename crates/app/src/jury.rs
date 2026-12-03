@@ -34,8 +34,10 @@ const PULSE_PERIOD: f32 = 1.6;
 /// Space around each camera (half the gap between two); in replay the
 /// amber frame fills the outer edge of it.
 const TILE_GAP: f32 = 4.0;
-/// Height of the row with LIVE / REPLAY, the timeline and the gear.
-const DOCK_ROW: f32 = 58.0;
+/// Height of the row with LIVE / REPLAY, the playback state and the gear.
+const STATUS_ROW: f32 = 44.0;
+/// Height of the timeline: the track, its handle and the times below it.
+const TIMELINE_H: f32 = 46.0;
 
 /// What the screen needs to know about one camera besides its picture.
 pub struct CameraInfo {
@@ -84,8 +86,8 @@ impl JuryScreen {
         egui::Panel::bottom("jury-buttons").show_separator_line(false).frame(frame.inner_margin(margin(12, 12, 4, 12))).show(ui, |ui| {
             buttons(ui, v, back_step, slow_rate, keymap, &mut out);
         });
-        egui::Panel::bottom("jury-timeline").show_separator_line(false).frame(frame.inner_margin(margin(12, 12, 4, 2))).show(ui, |ui| {
-            dock_row(ui, v, window, slow_rate, settings_button, update_dot, &mut out);
+        egui::Panel::bottom("jury-timeline").show_separator_line(false).frame(frame.inner_margin(margin(12, 12, 8, 2))).show(ui, |ui| {
+            dock(ui, v, window, slow_rate, settings_button, update_dot, &mut out);
         });
         egui::CentralPanel::default().frame(frame.inner_margin(margin(6, 6, 6, 0))).show(ui, |ui| {
             let mut area = ui.available_rect_before_wrap();
@@ -220,11 +222,37 @@ pub fn format_behind(d: Duration) -> String {
     format!("−{}:{:02}", s / 60, s % 60)
 }
 
-/// The row above the buttons: LIVE / REPLAY and what playback does, the
-/// timeline, and the gear for the settings.
-fn dock_row(ui: &mut egui::Ui, v: &View, window: Duration, slow_rate: f64, settings_button: bool, update_dot: bool, out: &mut Vec<JuryAction>) {
+/// What playback does, next to the REPLAY pill.
+fn state_text(mode: Mode, slow: bool, slow_rate: f64) -> String {
+    match (mode, slow) {
+        (Mode::Paused, _) => tr("Paused").to_owned(),
+        (_, true) => trf("Playing in slow motion ({}×)", &[&num_short(slow_rate)]),
+        _ => tr("Playing").to_owned(),
+    }
+}
+
+const PILL_SIZE: f32 = 24.0;
+const STATE_SIZE: f32 = 20.0;
+
+/// Width of the REPLAY pill with the widest time it can show: as many
+/// minute digits as the buffer (plus its headroom) needs, each digit the
+/// widest one in the font.
+fn widest_replay_pill(ui: &egui::Ui, window: Duration) -> f32 {
+    let shape = format_behind(window + playback::BUFFER_HEADROOM);
+    ('0'..='9')
+        .map(|d| {
+            let time: String = shape.chars().map(|c| if c.is_ascii_digit() { d } else { c }).collect();
+            pill_width(ui, &trf("REPLAY  {}", &[&time]), PILL_SIZE, false)
+        })
+        .fold(0.0, f32::max)
+}
+
+/// Above the buttons: a row with LIVE / REPLAY, what playback does and the
+/// gear for the settings, and below it the timeline across the full width
+/// (so its length never depends on what the row says).
+fn dock(ui: &mut egui::Ui, v: &View, window: Duration, slow_rate: f64, settings_button: bool, update_dot: bool, out: &mut Vec<JuryAction>) {
     ui.horizontal(|ui| {
-        ui.set_min_height(DOCK_ROW);
+        ui.set_min_height(STATUS_ROW);
         let live = v.mode == Mode::Live;
         let text = if live { tr("LIVE").to_owned() } else { trf("REPLAY  {}", &[&format_behind(v.behind.unwrap_or_default())]) };
         // Red and amber blend into each other when the mode changes.
@@ -237,22 +265,20 @@ fn dock_row(ui: &mut egui::Ui, v: &View, window: Duration, slow_rate: f64, setti
             ui.ctx().request_repaint_after(Duration::from_millis(33));
             0.65 + 0.35 * (time * std::f32::consts::TAU / PULSE_PERIOD).cos()
         });
-        pill(ui, &text, 24.0, fg, bg, dot);
+        // The REPLAY pill keeps the width of its widest time, so the state
+        // next to it doesn't twitch as the seconds tick.
+        let min_w = if live { 0.0 } else { widest_replay_pill(ui, window) };
+        pill(ui, &text, PILL_SIZE, fg, bg, dot, min_w);
         if !live {
             ui.add_space(6.0);
-            let state = match (v.mode, v.slow) {
-                (Mode::Paused, _) => tr("Paused").to_owned(),
-                (_, true) => trf("Playing in slow motion ({}×)", &[&num_short(slow_rate)]),
-                _ => tr("Playing").to_owned(),
-            };
-            ui.label(egui::RichText::new(state).size(20.0).color(TEXT));
+            ui.label(egui::RichText::new(state_text(v.mode, v.slow, slow_rate)).size(STATE_SIZE).color(TEXT));
         }
-        ui.add_space(10.0);
-        let gear_w = 44.0;
-        let w = ui.available_width() - gear_w - ui.spacing().item_spacing.x;
-        timeline(ui, v, window, w, out);
-        gear(ui, gear_w, settings_button, update_dot, out);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            gear(ui, STATUS_ROW, settings_button, update_dot, out);
+        });
     });
+    let w = ui.available_width();
+    timeline(ui, v, window, w, out);
 }
 
 /// The settings button: a small, quiet gear, because it's for the person
@@ -297,12 +323,19 @@ fn paint_gear(p: &egui::Painter, c: Pos2, r: f32, color: Color32) {
     p.circle_stroke(c, r * 0.32, stroke);
 }
 
+/// Width of a [`pill`] with this text, without a minimum.
+fn pill_width(ui: &egui::Ui, text: &str, size: f32, dot: bool) -> f32 {
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), fonts::strong(size), Color32::WHITE);
+    galley.size().x + 32.0 + if dot { size * 0.8 } else { 0.0 }
+}
+
 /// A coloured label, optionally led by a dot (the "on air" mark) drawn at
-/// the given opacity.
-fn pill(ui: &mut egui::Ui, text: &str, size: f32, fg: Color32, bg: Color32, dot: Option<f32>) {
+/// the given opacity, at least `min_w` wide (the text stays on the left).
+fn pill(ui: &mut egui::Ui, text: &str, size: f32, fg: Color32, bg: Color32, dot: Option<f32>, min_w: f32) {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), fonts::strong(size), fg);
     let dot_w = if dot.is_some() { size * 0.8 } else { 0.0 };
-    let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(32.0 + dot_w, 12.0), Sense::hover());
+    let w = (galley.size().x + 32.0 + dot_w).max(min_w);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, galley.size().y + 12.0), Sense::hover());
     ui.painter().rect_filled(rect, 10.0, bg);
     if let Some(a) = dot {
         ui.painter().circle_filled(pos2(rect.left() + 16.0 + size * 0.25, rect.center().y), size * 0.22, bg.lerp_to_gamma(fg, a));
@@ -349,10 +382,10 @@ const LIVE_SNAP_US: i64 = 500_000;
 /// it once the buffer is full, and the playhead at the oldest footage sits at
 /// the left edge.
 fn timeline(ui: &mut egui::Ui, v: &View, window: Duration, width: f32, out: &mut Vec<JuryAction>) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, DOCK_ROW), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, TIMELINE_H), Sense::click_and_drag());
     let painter = ui.painter_at(rect);
-    // The track sits level with the LIVE label, the times below it.
-    let track = Rect::from_min_max(pos2(rect.left() + 8.0, rect.center().y - 7.0), pos2(rect.right() - 8.0, rect.center().y + 7.0));
+    // The track at the top (with room for the taller handle), the times below it.
+    let track = Rect::from_min_max(pos2(rect.left() + 8.0, rect.top() + 8.0), pos2(rect.right() - 8.0, rect.top() + 22.0));
     let ts = TimeScale { left_us: v.now - window.as_micros() as i64, right_us: v.now, x0: track.left(), x1: track.right() };
     painter.rect_filled(track, 6.0, PANEL);
     if let (Some(o), Some(n)) = (v.bounds.oldest, v.bounds.newest) {

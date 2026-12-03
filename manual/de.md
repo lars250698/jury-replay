@@ -30,8 +30,9 @@ Die Anleitung hat zwei Teile:
   zurückgeschaut wird; die Zeit sagt, wie weit hinter Live das Bild ist.
   Daneben: *Angehalten*, *Wiedergabe* oder *Wiedergabe in Zeitlupe*. Bei
   der Wiederholung läuft außerdem ein gelber Rahmen um die Kameras.
-- **Daneben:** die Zeitleiste. Rechts ist *jetzt*, links die älteste
-  Aufnahme, die noch da ist (standardmäßig eine Minute).
+  Rechts in dieser Zeile ist das kleine Zahnrad für die Einstellungen.
+- **Darunter:** die Zeitleiste über die ganze Breite. Rechts ist *jetzt*,
+  links die älteste Aufnahme, die noch da ist (standardmäßig eine Minute).
 - **Unten:** vier große Knöpfe. Die kleine Beschriftung darunter ist die
   zugehörige Taste.
 
@@ -84,7 +85,7 @@ etwa einer Minute).
 
 ### Einstellungen und Beenden
 
-- Das kleine **Zahnrad** (unten rechts, am Ende der Zeitleiste) öffnet die
+- Das kleine **Zahnrad** (unten rechts, über dem Ende der Zeitleiste) öffnet die
   Einstellungen. Es ist für die Betreuung und kann nach einer PIN fragen.
 - Beim Schließen des Fensters kommt zuerst **„Jury Replay beenden?“**, denn
   beim Beenden gehen die Aufnahmen verloren. **Weiterlaufen lassen** ist die
@@ -144,8 +145,8 @@ im Protokoll.
 
 ### Einstellungen öffnen
 
-Unten rechts im Jury-Bildschirm auf das **Zahnrad** klicken (am Ende der
-Zeitleiste). Ist eine PIN gesetzt, diese
+Unten rechts im Jury-Bildschirm auf das **Zahnrad** klicken (über dem Ende
+der Zeitleiste). Ist eine PIN gesetzt, diese
 eingeben und auf **Öffnen** klicken (oder Enter). Nach einer falschen PIN
 gibt es nur eine kurze Pause, dann geht es weiter.
 

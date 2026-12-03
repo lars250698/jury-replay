@@ -27,8 +27,10 @@ This manual has two parts:
   they are now. **REPLAY −0:07** (amber) when you look back; the time says
   how far behind live you are. Next to it: *Paused*, *Playing* or *Playing
   in slow motion*. In replay an amber frame also runs round the cameras.
-- **Next to it:** the timeline. The right end is *now*, the left end is the
-  oldest footage that is kept (by default one minute).
+  On the right of this row is the small gear for the settings.
+- **Below that:** the timeline, across the whole width. The right end is
+  *now*, the left end is the oldest footage that is kept (by default one
+  minute).
 - **Bottom:** four large buttons. The small label under each one is its key.
 
 ### The four buttons
@@ -80,7 +82,7 @@ settings).
 
 ### Settings and quitting
 
-- The small **gear** (bottom right, at the end of the timeline) opens the
+- The small **gear** (bottom right, above the end of the timeline) opens the
   settings. It is for the operator and may ask for a PIN.
 - Closing the window asks **"Quit Jury Replay?"** first, because quitting
   loses the recorded footage. **Keep running** is the safe answer.
@@ -133,8 +135,8 @@ settings show a note and the log has the details.
 
 ### Opening the settings
 
-Click the **gear** at the bottom right of the jury screen (at the end of the
-timeline). If a PIN is set,
+Click the **gear** at the bottom right of the jury screen (above the end of
+the timeline). If a PIN is set,
 enter it and press **Open** (or Enter). A wrong PIN just means a short
 pause before you can try again.
 
