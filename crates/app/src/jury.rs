@@ -20,6 +20,8 @@ const BUTTON: Color32 = Color32::from_rgb(44, 44, 50);
 const BUTTON_HOVER: Color32 = Color32::from_rgb(60, 60, 68);
 const TEXT: Color32 = Color32::from_rgb(235, 235, 240);
 const MUTED: Color32 = Color32::from_rgb(150, 150, 160);
+/// Text and icons of a button that does nothing right now.
+const DISABLED: Color32 = Color32::from_rgb(85, 85, 92);
 const WARN: Color32 = Color32::from_rgb(240, 190, 90);
 /// The "update ready" dot: not red or amber, which mean live and replay.
 pub const UPDATE_BLUE: Color32 = Color32::from_rgb(70, 140, 255);
@@ -451,18 +453,23 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
     let playing = v.mode == Mode::Playing;
     let back = trf("Back {} s", &[&num_short(back_step.as_secs_f64())]);
     let slow = trf("Slow motion {}×", &[&num_short(slow_rate)]);
-    let specs: [(Command, Icon, &str, Color32, bool); 4] = [
-        // (command, icon, label, accent, highlighted)
-        (Command::Live, Icon::Live, tr("Live"), LIVE_RED, live),
-        (Command::Back, Icon::Back, &back, TEXT, false),
+    // At the oldest end, Back, Pause and slow motion (on) would only let the
+    // picture drop out of the buffer: playback ignores them, and they are
+    // greyed out.
+    let old = v.at_oldest;
+    let specs: [(Command, Icon, &str, Color32, bool, bool); 4] = [
+        // (command, icon, label, accent, highlighted, enabled)
+        (Command::Live, Icon::Live, tr("Live"), LIVE_RED, live, true),
+        (Command::Back, Icon::Back, &back, TEXT, false, !old),
         (
             Command::PlayPause,
             if live || playing { Icon::Pause } else { Icon::Play },
             if live || playing { tr("Pause") } else { tr("Play") },
             TEXT,
             false,
+            !(old && playing),
         ),
-        (Command::Slow, Icon::Slow, &slow, REPLAY_AMBER, v.slow),
+        (Command::Slow, Icon::Slow, &slow, REPLAY_AMBER, v.slow, !(old && !v.slow)),
     ];
     let gap = 12.0;
     let w = (ui.available_width() - gap * 3.0) / 4.0;
@@ -479,22 +486,25 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for (n, (command, icon, label, accent, on)) in specs.into_iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(vec2(w, 72.0), Sense::click());
+        for (n, (command, icon, label, accent, on, enabled)) in specs.into_iter().enumerate() {
+            let sense = if enabled { Sense::click() } else { Sense::hover() };
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, 72.0), sense);
             if resp.clicked() {
                 out.push(command.action());
             }
             // Hover and the highlighted state (Live, Slow motion) fade in
             // and out instead of switching.
             let id = ui.scope_id().with(("button", n));
-            let hover = ui.ctx().animate_bool_with_time(id.with("hover"), resp.hovered(), HOVER_TIME);
+            let hover = ui.ctx().animate_bool_with_time(id.with("hover"), enabled && resp.hovered(), HOVER_TIME);
             let lit = ui.ctx().animate_bool_with_time(id.with("on"), on, FADE_TIME);
-            let mut fill = BUTTON.lerp_to_gamma(BUTTON_HOVER, hover).lerp_to_gamma(accent, lit);
+            // Greying out fades too, like the other changes.
+            let off = ui.ctx().animate_bool_with_time(id.with("off"), !enabled, FADE_TIME);
+            let mut fill = BUTTON.lerp_to_gamma(BUTTON_HOVER, hover).lerp_to_gamma(accent, lit).lerp_to_gamma(PANEL, off);
             if resp.is_pointer_button_down_on() {
                 fill = fill.lerp_to_gamma(Color32::BLACK, 0.2);
             }
             let on_fg = if accent == REPLAY_AMBER { Color32::BLACK } else { Color32::WHITE };
-            let fg = TEXT.lerp_to_gamma(on_fg, lit);
+            let fg = TEXT.lerp_to_gamma(on_fg, lit).lerp_to_gamma(DISABLED, off);
             let p = ui.painter();
             p.rect_filled(rect, CornerRadius::same(12), fill);
             // In replay the Live button carries a red outline: it's the way out.
@@ -502,7 +512,7 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
                 p.rect_stroke(rect, 12.0, Stroke::new(3.0, LIVE_RED), StrokeKind::Inside);
             }
             let idle_icon = if matches!(icon, Icon::Live) { LIVE_RED } else { accent };
-            let icon_color = idle_icon.lerp_to_gamma(on_fg, lit);
+            let icon_color = idle_icon.lerp_to_gamma(on_fg, lit).lerp_to_gamma(DISABLED, off);
             let galley = p.layout_no_wrap(label.to_owned(), fonts::strong(label_size), fg);
             let content_w = 28.0 + 12.0 + galley.size().x;
             let left = rect.center().x - content_w / 2.0;
@@ -510,7 +520,7 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
             paint_icon(p, icon, Rect::from_center_size(pos2(left + 14.0, cy), Vec2::splat(28.0)), icon_color);
             p.galley(pos2(left + 40.0, cy - galley.size().y / 2.0), galley, fg);
             keycap(p, keymap.label_for(command), pos2(rect.center().x, rect.bottom() - 14.0), fg);
-            if resp.hovered() {
+            if enabled && resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
         }

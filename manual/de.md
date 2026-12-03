@@ -48,6 +48,12 @@ Die Anleitung hat zwei Teile:
 Alle Kameras zeigen immer denselben Moment, auch in Zeitlupe und beim
 Spulen.
 
+Bei den ältesten Aufnahmen (am linken Ende der Zeitleiste) sind
+**Zurück**, **Pause** und **Zeitlupe** ausgegraut und tun nichts: Weiter
+zurückgehen, anhalten oder verlangsamen würde dort nur dazu führen, dass
+das Bild aus der Aufzeichnung fällt. **Live** und **Abspielen** gehen
+weiterhin.
+
 ![Wiederholung, angehalten 21 Sekunden hinter Live: gelbe Anzeige und gelber Rahmen](images/replay-de.jpg)
 
 ### Einen Versuch noch einmal ansehen — der übliche Ablauf

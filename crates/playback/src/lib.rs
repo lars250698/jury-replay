@@ -27,7 +27,7 @@ use parking_lot::Mutex;
 use recorder::LiveFrame;
 
 pub use codec::Scale;
-pub use playhead::{BUFFER_HEADROOM, Bounds, Mode, OLDEST_MARGIN_US, Playhead, PlayheadConfig};
+pub use playhead::{AT_OLDEST_US, BUFFER_HEADROOM, Bounds, Mode, OLDEST_MARGIN_US, Playhead, PlayheadConfig};
 use worker::{Direction, Shared, Work};
 
 /// Inputs whose oldest frames are this close together count as having
@@ -111,6 +111,9 @@ pub struct View {
     /// How far behind live the playhead is.
     pub behind: Option<Duration>,
     pub bounds: Bounds,
+    /// At the oldest end of the footage: Back, Pause and slow motion (on)
+    /// do nothing.
+    pub at_oldest: bool,
     /// Shared-clock time this view was made.
     pub now: i64,
     /// Picture per tile; `None` when the input has nothing to show for this moment.
@@ -361,6 +364,7 @@ impl Engine {
             position,
             behind: position.map(|p| Duration::from_micros((now - p).max(0) as u64)),
             bounds: b,
+            at_oldest: self.playhead.at_oldest(now, b),
             now,
             tiles: self.tiles.iter().map(|t| t.shown.clone()).collect(),
         }
