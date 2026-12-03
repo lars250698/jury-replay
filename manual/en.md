@@ -17,14 +17,16 @@ This manual has two parts:
 
 ### The screen
 
-- **Top left:** **LIVE** (red) when you see the cameras as they are now.
-  **REPLAY −0:07** (amber) when you look back; the time says how far behind
-  live you are. Next to it: *Paused*, *Playing* or *Playing in slow motion*.
-- **Middle:** the cameras, all four in a 2×2 grid, or one enlarged. An
-  enlarged camera grows out of its place in the grid (and shrinks back into
-  it), so you always see which one it is.
-- **Below the cameras:** the timeline. The right end is *now*, the left end
-  is the oldest footage that is kept (by default one minute).
+- **Top:** the cameras, all four in a 2×2 grid, or one enlarged. They take
+  up as much of the screen as possible. An enlarged camera grows out of its
+  place in the grid (and shrinks back into it), so you always see which one
+  it is. Pointing at a camera with the mouse says what a click does.
+- **Below the cameras, left:** **LIVE** (red) when you see the cameras as
+  they are now. **REPLAY −0:07** (amber) when you look back; the time says
+  how far behind live you are. Next to it: *Paused*, *Playing* or *Playing
+  in slow motion*. In replay an amber frame also runs round the cameras.
+- **Next to it:** the timeline. The right end is *now*, the left end is the
+  oldest footage that is kept (by default one minute).
 - **Bottom:** four large buttons. The small label under each one is its key.
 
 ### The four buttons
@@ -70,8 +72,8 @@ itself.
 
 ### Settings and quitting
 
-- The **Settings** button (top right) is for the operator. It may ask for a
-  PIN.
+- The small **gear** (bottom right, at the end of the timeline) opens the
+  settings. It is for the operator and may ask for a PIN.
 - Closing the window asks **"Quit Jury Replay?"** first, because quitting
   loses the recorded footage. **Keep running** is the safe answer.
 
@@ -108,7 +110,8 @@ settings show a note and the log has the details.
 
 ### Opening the settings
 
-Click **Settings** at the top right of the jury screen. If a PIN is set,
+Click the **gear** at the bottom right of the jury screen (at the end of the
+timeline). If a PIN is set,
 enter it and press **Open** (or Enter). A wrong PIN just means a short
 pause before you can try again.
 

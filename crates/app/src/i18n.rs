@@ -144,8 +144,8 @@ fn german(en: &str) -> Option<&'static str> {
         "NDI couldn't be loaded, so the cameras can't be received.\nInstall Jury Replay again, then start it again." => {
             "NDI konnte nicht geladen werden, daher kommen keine Kamerabilder an.\nJury Replay neu installieren, dann neu starten."
         }
-        "No cameras are set up yet.\nClick Settings (top right) to choose them." => {
-            "Noch keine Kameras eingerichtet.\nZum Auswählen oben rechts auf Einstellungen klicken."
+        "No cameras are set up yet.\nClick the gear (bottom right) to choose them." => {
+            "Noch keine Kameras eingerichtet.\nZum Auswählen unten rechts auf das Zahnrad klicken."
         }
         "No signal" => "Kein Signal",
         "No recording at this time" => "Keine Aufnahme zu diesem Zeitpunkt",
@@ -156,8 +156,8 @@ fn german(en: &str) -> Option<&'static str> {
         "Playing in slow motion ({}×)" => "Wiedergabe in Zeitlupe ({}×)",
         "Playing" => "Wiedergabe",
         "Settings" => "Einstellungen",
-        "Click the camera or press Esc to see all cameras" => "Kamera anklicken oder Esc drücken für alle Kameras",
-        "Click a camera to enlarge it" => "Zum Vergrößern eine Kamera anklicken",
+        "Click or press Esc to see all cameras" => "Anklicken oder Esc drücken für alle Kameras",
+        "Click to enlarge" => "Zum Vergrößern anklicken",
         "now" => "jetzt",
         "Back {} s" => "{} s zurück",
         "Slow motion {}×" => "Zeitlupe {}×",

@@ -24,6 +24,7 @@
 
 mod config;
 mod diag;
+mod fonts;
 mod i18n;
 mod jog;
 mod jury;
@@ -91,6 +92,7 @@ impl ReplayApp {
         let rs = cc.wgpu_render_state.as_ref().ok_or("wgpu backend required")?;
         video::VideoRenderer::install(rs);
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        fonts::install(&cc.egui_ctx);
         let (keymap, warnings) = KeyMap::from_config(&opts.config.keys);
         let mut notice = opts.notice;
         if !warnings.is_empty() {

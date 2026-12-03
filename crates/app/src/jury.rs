@@ -7,6 +7,7 @@ use std::time::Duration;
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2, pos2, vec2};
 use playback::{Action, Mode, View};
 
+use crate::fonts;
 use crate::i18n::{num_short, tr, trf};
 use crate::keys::{Command, JuryAction, KeyMap};
 use crate::video;
@@ -28,6 +29,11 @@ const FADE_TIME: f32 = 0.15;
 const HOVER_TIME: f32 = 0.1;
 /// One breath of the dot in the LIVE label.
 const PULSE_PERIOD: f32 = 1.6;
+/// Space around each camera (half the gap between two); in replay the
+/// amber frame fills the outer edge of it.
+const TILE_GAP: f32 = 4.0;
+/// Height of the row with LIVE / REPLAY, the timeline and the gear.
+const DOCK_ROW: f32 = 58.0;
 
 /// What the screen needs to know about one camera besides its picture.
 pub struct CameraInfo {
@@ -70,22 +76,22 @@ impl JuryScreen {
     ) -> Vec<JuryAction> {
         let ScreenSettings { window, back_step, slow_rate, settings_button, problem } = *settings;
         let mut out = Vec::new();
+        // No bar on top: the cameras get all the height the controls at the
+        // bottom leave free.
         let frame = egui::Frame::new().fill(BG);
-        egui::Panel::top("jury-status").frame(frame.inner_margin(egui::Margin::symmetric(16, 10))).show(ui, |ui| {
-            status_bar(ui, v, enlarged.is_some(), slow_rate, settings_button, &mut out);
-        });
-        egui::Panel::bottom("jury-buttons").frame(frame.inner_margin(egui::Margin::symmetric(16, 12))).show(ui, |ui| {
+        let margin = |left, right, top, bottom| egui::Margin { left, right, top, bottom };
+        egui::Panel::bottom("jury-buttons").show_separator_line(false).frame(frame.inner_margin(margin(12, 12, 4, 12))).show(ui, |ui| {
             buttons(ui, v, back_step, slow_rate, keymap, &mut out);
         });
-        egui::Panel::bottom("jury-timeline").frame(frame.inner_margin(egui::Margin::symmetric(16, 4))).show(ui, |ui| {
-            timeline(ui, v, window, &mut out);
+        egui::Panel::bottom("jury-timeline").show_separator_line(false).frame(frame.inner_margin(margin(12, 12, 4, 2))).show(ui, |ui| {
+            dock_row(ui, v, window, slow_rate, settings_button, &mut out);
         });
-        egui::CentralPanel::default().frame(frame.inner_margin(8)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(frame.inner_margin(margin(6, 6, 6, 0))).show(ui, |ui| {
             let mut area = ui.available_rect_before_wrap();
             if cams.is_empty() {
                 let (text, color) = match problem {
                     Some(p) => (p, WARN),
-                    None => (tr("No cameras are set up yet.\nClick Settings (top right) to choose them."), MUTED),
+                    None => (tr("No cameras are set up yet.\nClick the gear (bottom right) to choose them."), MUTED),
                 };
                 ui.painter().text(area.center(), Align2::CENTER_CENTER, text, FontId::proportional(30.0), color);
                 return;
@@ -116,9 +122,17 @@ impl JuryScreen {
                 }
                 let rect = cells[i].lerp_towards(&full, z);
                 let clickable = enlarged.is_none() || enlarged == Some(i);
-                if self.tile(ui, i, rect, v, &cams[i], fade, clickable) {
+                if self.tile(ui, i, rect, v, &cams[i], fade, clickable, enlarged == Some(i)) {
                     out.push(JuryAction::Enlarge(if enlarged == Some(i) { None } else { Some(i) }));
                 }
+            }
+            // In replay an amber frame runs round all cameras (or the
+            // enlarged one): with no status bar on top, it is the sign
+            // visible from anywhere on the screen that this isn't live.
+            let replay = ctx.animate_bool_with_time(ui.scope_id().with("replay-frame"), v.mode != Mode::Live, FADE_TIME);
+            if replay > 0.0 {
+                let block = cells.iter().fold(Rect::NOTHING, |a, c| a.union(*c)).lerp_towards(&full, cover);
+                ui.painter().rect_stroke(block, 8.0, Stroke::new(TILE_GAP, REPLAY_AMBER.gamma_multiply(replay)), StrokeKind::Inside);
             }
         });
         out
@@ -127,8 +141,8 @@ impl JuryScreen {
     /// One camera, `fade` (0–1) of the way to invisible. Returns true when
     /// clicked.
     #[allow(clippy::too_many_arguments)]
-    fn tile(&mut self, ui: &mut egui::Ui, idx: usize, rect: Rect, v: &View, cam: &CameraInfo, fade: f32, clickable: bool) -> bool {
-        let rect = video::fit_16_9(rect.shrink(4.0));
+    fn tile(&mut self, ui: &mut egui::Ui, idx: usize, rect: Rect, v: &View, cam: &CameraInfo, fade: f32, clickable: bool, is_enlarged: bool) -> bool {
+        let rect = video::fit_16_9(rect.shrink(TILE_GAP));
         let id = ui.scope_id().with(("tile", idx));
         let resp = ui.interact(rect, id, if clickable { Sense::click() } else { Sense::hover() });
         let painter = ui.painter_at(rect.expand(2.0));
@@ -145,21 +159,27 @@ impl JuryScreen {
             _ if picture.is_none() => Some(tr("Waiting for picture")),
             _ => None,
         };
-        let mode_color = if v.mode == Mode::Live { LIVE_RED } else { REPLAY_AMBER };
         if let Some(m) = message {
             if picture.is_some() {
                 painter.rect_filled(rect, 6.0, Color32::from_black_alpha(170));
             }
             painter.text(rect.center(), Align2::CENTER_CENTER, m, FontId::proportional(30.0), TEXT);
         }
-        let border = if message.is_some() { Color32::from_gray(80) } else { mode_color };
+        // Hovering outlines the camera and says what a click does.
         let hover = ui.ctx().animate_bool_with_time(id.with("hover"), clickable && resp.hovered(), HOVER_TIME);
-        painter.rect_stroke(rect, 6.0, Stroke::new(4.0 + 2.0 * hover, border), StrokeKind::Inside);
+        if hover > 0.0 {
+            painter.rect_stroke(rect, 6.0, Stroke::new(3.0, Color32::from_white_alpha(150).gamma_multiply(hover)), StrokeKind::Inside);
+            let hint = if is_enlarged { tr("Click or press Esc to see all cameras") } else { tr("Click to enlarge") };
+            let galley = painter.layout_no_wrap(hint.to_owned(), FontId::proportional(18.0), TEXT.gamma_multiply(hover));
+            let bg = Rect::from_center_size(pos2(rect.center().x, rect.bottom() - 14.0 - galley.size().y / 2.0), galley.size() + vec2(20.0, 8.0));
+            painter.rect_filled(bg, 6.0, Color32::from_black_alpha(160).gamma_multiply(hover));
+            painter.galley(bg.min + vec2(10.0, 4.0), galley, TEXT);
+        }
 
         let label = format!("{}  {}", idx + 1, cam.label);
-        let galley = painter.layout_no_wrap(label, FontId::proportional(22.0), TEXT);
-        let bg = Rect::from_min_size(rect.min + vec2(12.0, 12.0), galley.size() + vec2(16.0, 8.0));
-        painter.rect_filled(bg, 6.0, Color32::from_black_alpha(170));
+        let galley = painter.layout_no_wrap(label, fonts::strong(18.0), TEXT);
+        let bg = Rect::from_min_size(rect.min + vec2(10.0, 10.0), galley.size() + vec2(16.0, 8.0));
+        painter.rect_filled(bg, 6.0, Color32::from_black_alpha(150));
         painter.galley(bg.min + vec2(8.0, 4.0), galley, TEXT);
         if fade > 0.0 {
             painter.rect_filled(rect.expand(2.0), 6.0, BG.gamma_multiply(fade));
@@ -201,9 +221,11 @@ pub fn format_behind(d: Duration) -> String {
     format!("−{}:{:02}", s / 60, s % 60)
 }
 
-fn status_bar(ui: &mut egui::Ui, v: &View, enlarged: bool, slow_rate: f64, settings_button: bool, out: &mut Vec<JuryAction>) {
+/// The row above the buttons: LIVE / REPLAY and what playback does, the
+/// timeline, and the gear for the settings.
+fn dock_row(ui: &mut egui::Ui, v: &View, window: Duration, slow_rate: f64, settings_button: bool, out: &mut Vec<JuryAction>) {
     ui.horizontal(|ui| {
-        ui.set_min_height(56.0);
+        ui.set_min_height(DOCK_ROW);
         let live = v.mode == Mode::Live;
         let text = if live { tr("LIVE").to_owned() } else { trf("REPLAY  {}", &[&format_behind(v.behind.unwrap_or_default())]) };
         // Red and amber blend into each other when the mode changes.
@@ -216,36 +238,67 @@ fn status_bar(ui: &mut egui::Ui, v: &View, enlarged: bool, slow_rate: f64, setti
             ui.ctx().request_repaint_after(Duration::from_millis(33));
             0.65 + 0.35 * (time * std::f32::consts::TAU / PULSE_PERIOD).cos()
         });
-        pill(ui, &text, 34.0, fg, bg, dot);
-        if v.mode != Mode::Live {
-            ui.add_space(16.0);
+        pill(ui, &text, 24.0, fg, bg, dot);
+        if !live {
+            ui.add_space(6.0);
             let state = match (v.mode, v.slow) {
                 (Mode::Paused, _) => tr("Paused").to_owned(),
                 (_, true) => trf("Playing in slow motion ({}×)", &[&num_short(slow_rate)]),
                 _ => tr("Playing").to_owned(),
             };
-            ui.label(egui::RichText::new(state).size(28.0).color(TEXT));
+            ui.label(egui::RichText::new(state).size(20.0).color(TEXT));
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if settings_button {
-                // Quiet on purpose: it's for the person setting up, not
-                // for judging lifts.
-                let b = egui::Button::new(egui::RichText::new(tr("Settings")).size(18.0).color(MUTED)).fill(PANEL).min_size(vec2(110.0, 40.0));
-                if ui.add(b).clicked() {
-                    out.push(JuryAction::OpenSettings);
-                }
-                ui.add_space(20.0);
-            }
-            let hint = if enlarged { tr("Click the camera or press Esc to see all cameras") } else { tr("Click a camera to enlarge it") };
-            ui.label(egui::RichText::new(hint).size(20.0).color(MUTED));
-        });
+        ui.add_space(10.0);
+        let gear_w = 44.0;
+        let w = ui.available_width() - gear_w - ui.spacing().item_spacing.x;
+        timeline(ui, v, window, w, out);
+        gear(ui, gear_w, settings_button, out);
     });
+}
+
+/// The settings button: a small, quiet gear, because it's for the person
+/// setting up, not for judging lifts. Hidden (its place kept) while the
+/// settings are open.
+fn gear(ui: &mut egui::Ui, size: f32, shown: bool, out: &mut Vec<JuryAction>) {
+    let sense = if shown { Sense::click() } else { Sense::hover() };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), sense);
+    if !shown {
+        return;
+    }
+    let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), HOVER_TIME);
+    let p = ui.painter();
+    p.rect_filled(rect, 8.0, BUTTON.gamma_multiply(hover));
+    paint_gear(p, rect.center(), size * 0.3, MUTED.lerp_to_gamma(TEXT, hover));
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
+        out.push(JuryAction::OpenSettings);
+    }
+}
+
+/// An outlined gear: eight teeth round a hole.
+fn paint_gear(p: &egui::Painter, c: Pos2, r: f32, color: Color32) {
+    const TEETH: usize = 8;
+    let step = std::f32::consts::TAU / TEETH as f32;
+    let mut pts = Vec::with_capacity(TEETH * 4);
+    for k in 0..TEETH {
+        let a = k as f32 * step;
+        // Base of the tooth, its tip, tip, base (fractions of one step).
+        for (da, rr) in [(-0.30, 0.74), (-0.16, 1.0), (0.16, 1.0), (0.30, 0.74)] {
+            let ang = a + da * step;
+            pts.push(c + vec2(ang.cos(), ang.sin()) * r * rr);
+        }
+    }
+    let stroke = Stroke::new(2.0, color);
+    p.add(egui::epaint::PathShape::closed_line(pts, stroke));
+    p.circle_stroke(c, r * 0.32, stroke);
 }
 
 /// A coloured label, optionally led by a dot (the "on air" mark) drawn at
 /// the given opacity.
 fn pill(ui: &mut egui::Ui, text: &str, size: f32, fg: Color32, bg: Color32, dot: Option<f32>) {
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(size), fg);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), fonts::strong(size), fg);
     let dot_w = if dot.is_some() { size * 0.8 } else { 0.0 };
     let (rect, _) = ui.allocate_exact_size(galley.size() + vec2(32.0 + dot_w, 12.0), Sense::hover());
     ui.painter().rect_filled(rect, 10.0, bg);
@@ -284,10 +337,11 @@ pub fn label_step(window: Duration) -> u64 {
 
 /// Timeline over the whole buffer window, "now" on the right. Click or drag
 /// anywhere on it to pick a moment.
-fn timeline(ui: &mut egui::Ui, v: &View, window: Duration, out: &mut Vec<JuryAction>) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click_and_drag());
+fn timeline(ui: &mut egui::Ui, v: &View, window: Duration, width: f32, out: &mut Vec<JuryAction>) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, DOCK_ROW), Sense::click_and_drag());
     let painter = ui.painter_at(rect);
-    let track = Rect::from_min_max(pos2(rect.left() + 8.0, rect.top() + 10.0), pos2(rect.right() - 8.0, rect.top() + 34.0));
+    // The track sits level with the LIVE label, the times below it.
+    let track = Rect::from_min_max(pos2(rect.left() + 8.0, rect.center().y - 7.0), pos2(rect.right() - 8.0, rect.center().y + 7.0));
     let ts = TimeScale { left_us: v.now - window.as_micros() as i64, right_us: v.now, x0: track.left(), x1: track.right() };
     painter.rect_filled(track, 6.0, PANEL);
     if let (Some(o), Some(n)) = (v.bounds.oldest, v.bounds.newest) {
@@ -301,8 +355,8 @@ fn timeline(ui: &mut egui::Ui, v: &View, window: Duration, out: &mut Vec<JuryAct
         let x = ts.x_of(v.now - s as i64 * 1_000_000);
         let text = if s == 0 { tr("now").to_owned() } else { format_behind(Duration::from_secs(s)) };
         let align = if s == 0 { Align2::RIGHT_TOP } else if s + step > window.as_secs() { Align2::LEFT_TOP } else { Align2::CENTER_TOP };
-        painter.line_segment([pos2(x, track.bottom()), pos2(x, track.bottom() + 5.0)], Stroke::new(1.0, MUTED));
-        painter.text(pos2(x, track.bottom() + 7.0), align, text, FontId::proportional(16.0), MUTED);
+        painter.line_segment([pos2(x, track.bottom()), pos2(x, track.bottom() + 4.0)], Stroke::new(1.0, MUTED));
+        painter.text(pos2(x, track.bottom() + 5.0), align, text, FontId::proportional(14.0), MUTED);
         s += step;
     }
     if let Some(hover) = resp.hover_pos() {
@@ -312,7 +366,7 @@ fn timeline(ui: &mut egui::Ui, v: &View, window: Duration, out: &mut Vec<JuryAct
         Some(p) => (ts.x_of(p), REPLAY_AMBER),
         None => (track.right(), LIVE_RED),
     };
-    let handle = Rect::from_center_size(pos2(x, track.center().y), vec2(10.0, track.height() + 16.0));
+    let handle = Rect::from_center_size(pos2(x, track.center().y), vec2(8.0, track.height() + 14.0));
     painter.rect_filled(handle, 4.0, color);
     painter.rect_stroke(handle, 4.0, Stroke::new(2.0, BG), StrokeKind::Outside);
 
@@ -358,7 +412,7 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (n, (command, icon, label, accent, on)) in specs.into_iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(vec2(w, 84.0), Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, 72.0), Sense::click());
             if resp.clicked() {
                 out.push(command.action());
             }
@@ -381,13 +435,13 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
             }
             let idle_icon = if matches!(icon, Icon::Live) { LIVE_RED } else { accent };
             let icon_color = idle_icon.lerp_to_gamma(on_fg, lit);
-            let galley = p.layout_no_wrap(label.to_owned(), FontId::proportional(28.0), fg);
-            let content_w = 36.0 + 14.0 + galley.size().x;
+            let galley = p.layout_no_wrap(label.to_owned(), fonts::strong(24.0), fg);
+            let content_w = 28.0 + 12.0 + galley.size().x;
             let left = rect.center().x - content_w / 2.0;
-            let cy = rect.top() + 32.0;
-            paint_icon(p, icon, Rect::from_center_size(pos2(left + 18.0, cy), Vec2::splat(32.0)), icon_color);
-            p.galley(pos2(left + 50.0, cy - galley.size().y / 2.0), galley, fg);
-            keycap(p, keymap.label_for(command), pos2(rect.center().x, rect.bottom() - 18.0), fg);
+            let cy = rect.top() + 26.0;
+            paint_icon(p, icon, Rect::from_center_size(pos2(left + 14.0, cy), Vec2::splat(28.0)), icon_color);
+            p.galley(pos2(left + 40.0, cy - galley.size().y / 2.0), galley, fg);
+            keycap(p, keymap.label_for(command), pos2(rect.center().x, rect.bottom() - 14.0), fg);
             if resp.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
@@ -401,7 +455,7 @@ fn keycap(p: &egui::Painter, key: &str, center: Pos2, color: Color32) {
     }
     // The default font has no arrow glyphs: draw arrow keys as shapes.
     if key == "←" {
-        let r = Rect::from_center_size(center, vec2(34.0, 22.0));
+        let r = Rect::from_center_size(center, vec2(30.0, 20.0));
         p.rect_stroke(r, 5.0, Stroke::new(1.0, color.gamma_multiply(0.6)), StrokeKind::Inside);
         let (l, rt, y) = (r.left() + 9.0, r.right() - 9.0, r.center().y);
         p.line_segment([pos2(l, y), pos2(rt, y)], Stroke::new(2.0, color));
@@ -409,7 +463,7 @@ fn keycap(p: &egui::Painter, key: &str, center: Pos2, color: Color32) {
         p.line_segment([pos2(l, y), pos2(l + 6.0, y + 5.0)], Stroke::new(2.0, color));
         return;
     }
-    let galley = p.layout_no_wrap(key.to_owned(), FontId::proportional(16.0), color);
+    let galley = p.layout_no_wrap(key.to_owned(), FontId::proportional(14.0), color);
     let r = Rect::from_center_size(center, galley.size() + vec2(14.0, 4.0));
     p.rect_stroke(r, 5.0, Stroke::new(1.0, color.gamma_multiply(0.6)), StrokeKind::Inside);
     p.galley(r.min + vec2(7.0, 2.0), galley, color);

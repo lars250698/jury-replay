@@ -18,15 +18,18 @@ Die Anleitung hat zwei Teile:
 
 ### Der Bildschirm
 
-- **Oben links:** **LIVE** (rot), wenn die Kameras das aktuelle Geschehen
-  zeigen. **WIEDERHOLUNG −0:07** (gelb), wenn zurückgeschaut wird; die Zeit
-  sagt, wie weit hinter Live das Bild ist. Daneben: *Angehalten*,
-  *Wiedergabe* oder *Wiedergabe in Zeitlupe*.
-- **Mitte:** die Kameras, alle vier im 2×2-Raster oder eine vergrößert. Eine
-  vergrößerte Kamera wächst aus ihrem Platz im Raster heraus (und kehrt
-  dorthin zurück), so sieht man immer, welche es ist.
-- **Unter den Kameras:** die Zeitleiste. Rechts ist *jetzt*, links die
-  älteste Aufnahme, die noch da ist (standardmäßig eine Minute).
+- **Oben:** die Kameras, alle vier im 2×2-Raster oder eine vergrößert. Sie
+  nehmen so viel vom Bildschirm ein wie möglich. Eine vergrößerte Kamera
+  wächst aus ihrem Platz im Raster heraus (und kehrt dorthin zurück), so
+  sieht man immer, welche es ist. Zeigt die Maus auf eine Kamera, steht
+  darauf, was ein Klick bewirkt.
+- **Unter den Kameras, links:** **LIVE** (rot), wenn die Kameras das
+  aktuelle Geschehen zeigen. **WIEDERHOLUNG −0:07** (gelb), wenn
+  zurückgeschaut wird; die Zeit sagt, wie weit hinter Live das Bild ist.
+  Daneben: *Angehalten*, *Wiedergabe* oder *Wiedergabe in Zeitlupe*. Bei
+  der Wiederholung läuft außerdem ein gelber Rahmen um die Kameras.
+- **Daneben:** die Zeitleiste. Rechts ist *jetzt*, links die älteste
+  Aufnahme, die noch da ist (standardmäßig eine Minute).
 - **Unten:** vier große Knöpfe. Die kleine Beschriftung darunter ist die
   zugehörige Taste.
 
@@ -72,8 +75,8 @@ Holt die Wiedergabe die Gegenwart ein, wechselt sie von selbst zu **Live**.
 
 ### Einstellungen und Beenden
 
-- Der Knopf **Einstellungen** (oben rechts) ist für die Betreuung. Er kann
-  nach einer PIN fragen.
+- Das kleine **Zahnrad** (unten rechts, am Ende der Zeitleiste) öffnet die
+  Einstellungen. Es ist für die Betreuung und kann nach einer PIN fragen.
 - Beim Schließen des Fensters kommt zuerst **„Jury Replay beenden?“**, denn
   beim Beenden gehen die Aufnahmen verloren. **Weiterlaufen lassen** ist die
   sichere Antwort.
@@ -114,7 +117,8 @@ im Protokoll.
 
 ### Einstellungen öffnen
 
-Oben rechts auf **Einstellungen** klicken. Ist eine PIN gesetzt, diese
+Unten rechts im Jury-Bildschirm auf das **Zahnrad** klicken (am Ende der
+Zeitleiste). Ist eine PIN gesetzt, diese
 eingeben und auf **Öffnen** klicken (oder Enter). Nach einer falschen PIN
 gibt es nur eine kurze Pause, dann geht es weiter.
 
