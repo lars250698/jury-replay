@@ -23,25 +23,55 @@ For a version tag, a separate job signs the update files (see *Updates*).
 The installers are built without the signing key.
 ## Making a release
 
-1. Set the new version in the root `Cargo.toml` (`[workspace.package]
-   version`), run `cargo build` once so `Cargo.lock` follows, and commit.
-2. Tag that commit and push the tag:
-   ```bash
-   git tag v0.2.0
-   ```
-   ```bash
-   git push origin v0.2.0
-   ```
-3. CI checks that the tag matches the version, runs clippy and the tests,
-   builds both installers with the latest NDI 6 SDK and creates a **draft release** "Jury Replay
-   v0.2.0" with the DMG and the Windows installer attached and notes listing
-   the commits since the last release.
-4. On GitHub → **Releases**, open the draft, adjust the notes if you like,
+1. On GitHub → **Actions** → **Deploy** → **Run workflow**, keep the
+   branch `main`, enter the new version and press **Run workflow**. It must
+   be one step up from the version in `Cargo.toml`: from 0.4.1, that's
+   0.4.2 (patch), 0.5.0 (minor) or 1.0.0 (major). The workflow checks that
+   (`packaging/bump-version.sh`), sets it in `Cargo.toml` and `Cargo.lock`,
+   builds once, commits "chore(release): v0.5.0" to `main`, tags it
+   `v0.5.0` and pushes both.
+2. The tag starts CI: it checks that the tag matches the version, runs
+   clippy and the tests, builds both installers with the latest NDI 6 SDK
+   and creates a **draft release** "Jury Replay v0.5.0" with the DMG and
+   the Windows installer attached and notes listing the commits since the
+   last release.
+3. On GitHub → **Releases**, open the draft, adjust the notes if you like,
    and press **Publish release**. From then on installed copies offer it as
    an update (see *Updates*).
 
 A tag that doesn't match the version stops the run before anything is
-built.
+built. Without the workflow, do step 1 by hand: run
+`packaging/bump-version.sh 0.5.0`, commit, then `git tag v0.5.0` and
+`git push origin main v0.5.0`.
+
+### Setting up the Deploy workflow (once)
+
+The workflow pushes with a **deploy key**, not with its own token: a push
+made with the workflow's token starts no other workflow, so the tag
+wouldn't start the release, and a protected `main` only lets the push
+through for someone on its bypass list.
+
+1. Make a key pair without a passphrase:
+   ```bash
+   ssh-keygen -t ed25519 -N "" -C "jury-replay deploy" -f deploy-key
+   ```
+2. Repository → **Settings** → **Deploy keys** → **Add deploy key**: paste
+   `deploy-key.pub`, tick **Allow write access**.
+3. **Settings** → **Environments** → **New environment** `deploy`. Under
+   *Deployment branches and tags* choose *Selected branches and tags* and
+   add `main`; under *Environment secrets* add `DEPLOY_KEY` with the
+   contents of `deploy-key` (the private key). Optionally add yourself as a
+   *Required reviewer*, so each release waits for your approval.
+4. Delete both key files.
+
+**When `main` gets protected**, use a ruleset (Settings → **Rules** →
+**Rulesets**), not the classic branch protection: only rulesets can let a
+deploy key bypass them. In the ruleset for `main` (e.g. *Require a pull
+request before merging*, *Require status checks to pass* with the two
+*Check* jobs), add **Deploy keys** under *Bypass list*. That covers all of
+the ruleset's rules, signed commits included (the release commit isn't
+signed). If you also protect the `v*` tags with a ruleset, give it the same
+bypass.
 
 ## By hand
 

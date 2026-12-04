@@ -1,0 +1,101 @@
+name: Deploy
+
+# Starts a release: Actions → Deploy → Run workflow (on main), with the new
+# version. Checks that it is one step up from the version in Cargo.toml
+# (packaging/bump-version.sh), sets it, builds once, commits "chore(release):
+# vX.Y.Z" to main, tags it and pushes both. The tag starts CI's release run
+# (ci.yml), which ends in a draft GitHub Release (packaging/README.md,
+# "Making a release").
+#
+# Pushes with the deploy key in the GitHub environment "deploy", not with the
+# workflow's own token, for two reasons:
+# - Pushes made with the workflow's token start no workflows, so the tag
+#   wouldn't start CI's release run.
+# - Once main is protected (a ruleset requiring pull requests), only a
+#   bypass lets this commit onto main: the ruleset lists "Deploy keys" as
+#   allowed to bypass. The same goes for a ruleset protecting the v* tags.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New version, one step up (e.g. 0.4.1 → 0.4.2, 0.5.0 or 1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One release at a time; a second one waits instead of racing for main.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  deploy:
+    name: Release ${{ inputs.version }}
+    runs-on: macos-latest
+    # Holds the DEPLOY_KEY secret; its protection rules (only main, a
+    # required reviewer) apply before the job starts.
+    environment: deploy
+    steps:
+      - name: Preconditions
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Run Deploy on main (it ran on $GITHUB_REF_NAME)"
+            exit 1
+          fi
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::The DEPLOY_KEY secret is missing in the environment \"deploy\" (packaging/README.md, Making a release)"
+            exit 1
+          fi
+      # All history and tags (is the version tagged already?); git pushes
+      # with the deploy key from here on.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # The input only ever reaches the shell as an environment variable.
+      - name: Check and set the version
+        id: version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          packaging/bump-version.sh "$VERSION"
+          echo "version=${VERSION#v}" >> "$GITHUB_OUTPUT"
+          changed=$(git diff --name-only | sort | tr '\n' ' ')
+          if [ "$changed" != "Cargo.lock Cargo.toml " ]; then
+            echo "::error::Expected only Cargo.toml and Cargo.lock to change, got: $changed"
+            exit 1
+          fi
+      # Same as CI's checks: Homebrew's FFmpeg is enough to build.
+      - name: Build tools
+        id: brew
+        run: |
+          brew install jpeg-turbo pkgconf ffmpeg
+          echo "ffmpeg=$(brew list --versions ffmpeg | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ffmpeg-${{ steps.brew.outputs.ffmpeg }}
+      # --locked: the bump above must have left Cargo.lock complete.
+      - name: Build
+        run: cargo build --locked --workspace
+      # --atomic: main and the tag land together or not at all; if main
+      # moved on meanwhile, the push fails and nothing is released.
+      - name: Commit, tag and push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -q -am "chore(release): v$VERSION" -m "Started by $GITHUB_ACTOR with the Deploy workflow."
+          git tag -a "v$VERSION" -m "Jury Replay v$VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION"
+          echo "Released v$VERSION: CI now builds the draft release" >> "$GITHUB_STEP_SUMMARY"
