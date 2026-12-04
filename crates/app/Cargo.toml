@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 codec = { path = "../codec" }
 buffer = { path = "../buffer" }
+capture = { path = "../capture" }
 recorder = { path = "../recorder" }
 playback = { path = "../playback" }
 ndi = { path = "../ndi" }
@@ -65,6 +66,8 @@ resources = ["../../packaging/licence-agreement.txt", "../../target/ndi/*", "../
 
 [package.metadata.packager.macos]
 minimum-system-version = "13.0"
+# Adds the camera usage text macOS needs before it asks for camera access.
+info-plist-path = "../../packaging/Info.plist"
 
 [package.metadata.packager.nsis]
 # Installs for the current user, no administrator rights needed.

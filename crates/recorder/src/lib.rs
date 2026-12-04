@@ -28,7 +28,7 @@ use crossbeam_channel::{Receiver as ChanRx, Sender as ChanTx, TrySendError, boun
 use parking_lot::Mutex;
 
 mod source;
-pub use source::{CaptureStatus, NdiSource, RawFrame, Source, SyntheticSource};
+pub use source::{CaptureStatus, DeviceSource, NdiSource, RawFrame, Source, SyntheticSource};
 
 /// Where an input's video comes from.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +37,9 @@ pub enum SourceKind {
     Ndi(String),
     /// A generated test scene (camera number selects the look).
     Synthetic { width: usize, height: usize, fps: u32, camera: u8 },
+    /// A capture device on this computer, by its ID (and name, to find it
+    /// again if the ID changes).
+    Device { id: String, name: String },
 }
 
 #[derive(Debug, Clone)]
@@ -287,6 +290,8 @@ impl Recorder {
                 SourceKind::Synthetic { width, height, fps, camera } => {
                     Ok(Box::new(SyntheticSource::new(*width, *height, *fps, *camera)))
                 }
+                // Opened on its capture thread; problems show as its status.
+                SourceKind::Device { id, name } => Ok(Box::new(DeviceSource::new(id, name))),
             };
             match source {
                 Ok(src) => running.push(spawn_input(running.len(), ic, src, cfg.clone(), stop.clone())),
@@ -448,6 +453,7 @@ fn run_capture(source: &mut dyn Source, cx: &CaptureCx) {
             CaptureStatus::Frame | CaptureStatus::Timeout => {}
             CaptureStatus::Unsupported(what) => *stats.format.lock() = format!("unsupported format {what}"),
             CaptureStatus::Lost => *stats.format.lock() = "connection lost, retrying".into(),
+            CaptureStatus::Status(what) => *stats.format.lock() = what,
         }
         stats.source_dropped.store(source.dropped(), Ordering::Relaxed);
     }
@@ -731,6 +737,20 @@ mod tests {
         let err = input.stats.last_error.lock().clone().unwrap_or_default();
         assert!(err.starts_with("test panic"), "last error {err:?}");
         input.ring.check_invariants();
+    }
+
+    #[test]
+    fn a_missing_device_says_so_and_waits_before_retrying() {
+        let mut src = DeviceSource::new("no-such-device", "No Such Camera");
+        match src.capture(Duration::from_millis(10), &mut |_| panic!("no frames expected")) {
+            CaptureStatus::Status(s) => assert_eq!(s, "camera not connected"),
+            _ => panic!("expected a status"),
+        }
+        // Right after, it doesn't look again (once a second is enough).
+        let t = Instant::now();
+        assert!(matches!(src.capture(Duration::from_millis(10), &mut |_| {}), CaptureStatus::Timeout));
+        assert!(t.elapsed() < Duration::from_millis(500));
+        assert_eq!(src.dropped(), 0);
     }
 
     #[test]

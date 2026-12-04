@@ -5,7 +5,8 @@
 # Jury Replay
 
 Instant replay for the jury at powerlifting meets. Jury Replay records up to
-four camera feeds from vMix (or any other NDI® source) and lets the jury look
+four camera feeds from vMix (or any other NDI® source) or from cameras
+connected to the computer (webcams, HDMI/SDI capture devices) and lets the jury look
 back at a lift: pause, jump back, play in slow motion, step frame by frame and
 enlarge one camera, with every angle always showing the same moment.
 Recording never stops while the jury watches.
@@ -31,7 +32,8 @@ settings.
 
 ## Features
 
-- Up to four NDI cameras in a 2×2 grid; click one to enlarge it.
+- Up to four cameras in a 2×2 grid, over NDI or connected to the computer
+  (AVFoundation on macOS, Media Foundation on Windows); click one to enlarge it.
 - **Live**, **Back 5 s**, **Forward 5 s**, **Play/Pause** and **Slow motion** as big buttons,
   each with a keyboard key; frame steps, a clickable timeline and the mouse
   wheel as a jog wheel.
@@ -101,7 +103,8 @@ cargo test --workspace --release
 |---|---|
 | `app` | The program: jury screen, settings, packaging (egui with wgpu) |
 | `ndi` | Minimal NDI 6 bindings; loads the NDI library at run time |
-| `recorder` | Ingest: NDI receivers → JPEG encoder threads → ring buffers |
+| `capture` | Cameras connected to the computer: AVFoundation (macOS), Media Foundation (Windows) |
+| `recorder` | Ingest: NDI receivers and capture devices → JPEG encoder threads → ring buffers |
 | `buffer` | Ring buffer of encoded frames with time- and size-based eviction |
 | `codec` | JPEG encoding and decoding (libjpeg-turbo) |
 | `playback` | Shared playhead, decode workers with cache, live path |

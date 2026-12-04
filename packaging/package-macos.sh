@@ -38,10 +38,12 @@ mkdir -p "$app/Contents/Frameworks"
 cp "$sdk/lib/macOS/libndi.dylib" "$sdk/licenses/libndi_licenses.txt" "$app/Contents/Frameworks/"
 echo "bundled $(cat "$sdk/Version.txt")"
 
+# The entitlements let the app use cameras on this computer (needed with the
+# hardened runtime; harmless for the ad-hoc signature).
 if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
-    codesign --force --deep --options runtime --timestamp -s "$MACOS_SIGNING_IDENTITY" "$app"
+    codesign --force --deep --options runtime --timestamp --entitlements packaging/entitlements.plist -s "$MACOS_SIGNING_IDENTITY" "$app"
 else
-    codesign --force --deep -s - "$app"
+    codesign --force --deep --entitlements packaging/entitlements.plist -s - "$app"
 fi
 codesign --verify --deep --strict "$app"
 

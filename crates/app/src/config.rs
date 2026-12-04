@@ -14,6 +14,13 @@ use serde::{Deserialize, Serialize};
 pub const MAX_INPUTS: usize = 4;
 /// `source` value for a generated test camera (no NDI needed).
 pub const SYNTHETIC: &str = "synthetic";
+/// `source` prefix for a capture device on this computer: "device:<id>".
+pub const DEVICE_PREFIX: &str = "device:";
+
+/// The device ID of a `source` value that names a capture device.
+pub fn device_id(source: &str) -> Option<&str> {
+    source.strip_prefix(DEVICE_PREFIX)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -31,8 +38,13 @@ pub struct Config {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InputSlot {
-    /// NDI source name ("HOST (Name)"), "synthetic", or empty for none.
+    /// NDI source name ("HOST (Name)"), "synthetic", "device:<id>" for a
+    /// capture device on this computer, or empty for none.
     pub source: String,
+    /// A capture device's name: shown while it's unplugged, and used to find
+    /// it again if its ID changes (on Windows, another USB port).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub device_name: String,
     /// Name the jury sees, e.g. "Front".
     pub label: String,
     pub enabled: bool,
@@ -95,7 +107,7 @@ impl Default for Config {
 
 impl Default for InputSlot {
     fn default() -> Self {
-        InputSlot { source: String::new(), label: String::new(), enabled: true, offset_ms: 0 }
+        InputSlot { source: String::new(), device_name: String::new(), label: String::new(), enabled: true, offset_ms: 0 }
     }
 }
 
@@ -130,6 +142,9 @@ impl Config {
         self.inputs.truncate(MAX_INPUTS);
         for s in &mut self.inputs {
             s.source = s.source.trim().to_owned();
+            if device_id(&s.source).is_none() {
+                s.device_name.clear();
+            }
             s.offset_ms = s.offset_ms.clamp(0, 5000);
         }
         let b = &mut self.buffer;
@@ -258,7 +273,7 @@ mod tests {
     #[test]
     fn defaults_round_trip() {
         let mut c = Config::default();
-        c.inputs[0] = InputSlot { source: "HOST (Front)".into(), label: "Front".into(), enabled: true, offset_ms: 40 };
+        c.inputs[0] = InputSlot { source: "HOST (Front)".into(), label: "Front".into(), enabled: true, offset_ms: 40, ..Default::default() };
         c.keys.insert("back".into(), vec!["ArrowLeft".into()]);
         c.setup.pin = "1234".into();
         let text = toml::to_string_pretty(&c).unwrap();
@@ -319,5 +334,22 @@ mod tests {
     fn names() {
         assert_eq!(short_name("HOST (JR Test 1 (Front))"), "JR Test 1 (Front)");
         assert_eq!(short_name("plain"), "plain");
+    }
+
+    #[test]
+    fn capture_devices_keep_their_name() {
+        let mut c = Config::default();
+        c.inputs[1] = InputSlot { source: "device:0x1422".into(), device_name: "HP Webcam".into(), ..Default::default() };
+        // A name left behind on a slot that no longer uses a device goes.
+        c.inputs[2] = InputSlot { source: "HOST (Side)".into(), device_name: "Old camera".into(), ..Default::default() };
+        let text = toml::to_string(&c).unwrap();
+        let mut back = parse(&text).unwrap();
+        back.normalize();
+        assert_eq!(back.inputs[1].source, "device:0x1422");
+        assert_eq!(device_id(&back.inputs[1].source), Some("0x1422"));
+        assert_eq!(back.inputs[1].device_name, "HP Webcam");
+        assert_eq!(back.inputs[2].device_name, "");
+        assert_eq!(device_id("HOST (Side)"), None);
+        assert!(!toml::to_string(&back).unwrap().contains("device_name = \"\""), "empty names aren't written");
     }
 }

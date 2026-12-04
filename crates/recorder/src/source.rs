@@ -24,6 +24,9 @@ pub enum CaptureStatus {
     Unsupported(String),
     /// The connection dropped; the source keeps trying to reconnect.
     Lost,
+    /// No frames, and why, as the source puts it (e.g. "camera not
+    /// connected"). Stays shown until frames arrive again.
+    Status(String),
 }
 
 pub trait Source: Send {
@@ -83,6 +86,101 @@ impl Source for NdiSource {
 
     fn dropped(&self) -> u64 {
         self.dropped
+    }
+}
+
+/// A capture device on this computer (webcam, HDMI/SDI capture). Opened on
+/// the capture thread on first use; reopened, by ID or else by name, about
+/// once a second after it fails or goes away.
+pub struct DeviceSource {
+    id: String,
+    name: String,
+    dev: Option<capture::Device>,
+    retry_at: Instant,
+    /// The device's own format, shown in the status line (e.g. "MJPG").
+    format: String,
+    fps: f64,
+    uyvy: Vec<u8>,
+    /// Drops counted by devices opened before the current one.
+    dropped_before: u64,
+}
+
+/// How long to wait before trying a failed device again.
+const DEVICE_RETRY: Duration = Duration::from_secs(1);
+
+impl DeviceSource {
+    pub fn new(id: &str, name: &str) -> Self {
+        DeviceSource {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            dev: None,
+            retry_at: Instant::now(),
+            format: String::new(),
+            fps: 0.0,
+            uyvy: Vec::new(),
+            dropped_before: 0,
+        }
+    }
+
+    /// Opens the device if it is time to try; `Err` says why it isn't open.
+    fn ensure_open(&mut self, timeout: Duration) -> Result<(), CaptureStatus> {
+        if self.dev.is_some() {
+            return Ok(());
+        }
+        let now = Instant::now();
+        if now < self.retry_at {
+            std::thread::sleep((self.retry_at - now).min(timeout));
+            return Err(CaptureStatus::Timeout);
+        }
+        self.retry_at = now + DEVICE_RETRY;
+        let list = capture::devices();
+        let Some(found) = capture::find(&list, &self.id, &self.name) else {
+            return Err(CaptureStatus::Status(capture::Error::NotConnected.to_string()));
+        };
+        match capture::Device::open(&found.id) {
+            Ok(dev) => {
+                let m = dev.mode();
+                self.format = m.fourcc_str();
+                self.fps = m.fps;
+                self.dev = Some(dev);
+                Ok(())
+            }
+            Err(e) => Err(CaptureStatus::Status(e.to_string())),
+        }
+    }
+}
+
+impl Source for DeviceSource {
+    fn capture(&mut self, timeout: Duration, sink: &mut dyn FnMut(RawFrame<'_>)) -> CaptureStatus {
+        if let Err(status) = self.ensure_open(timeout) {
+            return status;
+        }
+        let Some(dev) = self.dev.as_mut() else { return CaptureStatus::Timeout };
+        match dev.next(timeout) {
+            capture::Next::Frame(f) => {
+                let frame = if f.format == capture::PixelFormat::Uyvy {
+                    UyvyFrame { width: f.width & !1, height: f.height, stride: f.stride, data: &f.data }
+                } else {
+                    capture::to_uyvy(&f, &mut self.uyvy);
+                    let w = f.width & !1;
+                    UyvyFrame { width: w, height: f.height, stride: w * 2, data: &self.uyvy }
+                };
+                sink(RawFrame { frame, fps: self.fps, sender_ts: None, format: &self.format });
+                dev.recycle(f);
+                CaptureStatus::Frame
+            }
+            capture::Next::Timeout => CaptureStatus::Timeout,
+            capture::Next::Lost(e) => {
+                self.dropped_before += dev.dropped();
+                self.dev = None;
+                self.retry_at = Instant::now() + DEVICE_RETRY;
+                CaptureStatus::Status(e.to_string())
+            }
+        }
+    }
+
+    fn dropped(&self) -> u64 {
+        self.dropped_before + self.dev.as_ref().map_or(0, |d| d.dropped())
     }
 }
 

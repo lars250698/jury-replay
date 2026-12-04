@@ -187,6 +187,13 @@ licence agreement covers it (see above).
 
 - `crates/app/Cargo.toml`, `[package.metadata.packager]`: name, bundle id,
   icons, formats, installer options.
+- `packaging/Info.plist`: merged into the app's Info.plist; holds the text
+  macOS shows when it asks for camera access (`NSCameraUsageDescription`).
+  Without it macOS ends the app the moment it touches a camera.
+- `packaging/entitlements.plist`: the camera entitlement
+  (`com.apple.security.device.camera`), passed to `codesign` by
+  `package-macos.sh`. With the hardened runtime (Developer ID builds) the
+  app can't use a camera without it.
 - `.cargo/config.toml`: libjpeg-turbo is linked **statically** (from
   Homebrew on macOS, built from source on Windows), so the app needs nothing
   besides the NDI runtime.

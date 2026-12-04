@@ -2,7 +2,8 @@
 
 *English version: [en.md](en.md)*
 
-Jury Replay nimmt bis zu vier Kamerabilder aus vMix (über NDI®) auf und lässt
+Jury Replay nimmt bis zu vier Kamerabilder auf, aus vMix (über NDI®) oder von
+Kameras am Computer, und lässt
 die Jury einen Versuch noch einmal ansehen: anhalten, zurückspringen,
 Zeitlupe, Bild für Bild, eine Kamera vergrößern. Die Aufnahme läuft dabei
 immer weiter.
@@ -166,17 +167,28 @@ bedienbar. Änderungen werden mit **Fertig** gespeichert.
 
 ### Eingänge
 
-Oben: wie viele NDI-Quellen im Netzwerk sind, und der Markenhinweis von NDI
-mit einem Link zu ndi.video.
+Oben: wie viele NDI-Quellen im Netzwerk sind, wie viele Kameras an diesem
+Computer angeschlossen sind, und der Markenhinweis von NDI mit einem Link
+zu ndi.video.
 
 Ein Block pro Kameraplatz (1–4):
 
 - **Aktiv:** ob der Platz benutzt wird.
-- **Quelle:** eine NDI-Quelle aus dem Netzwerk (die Liste aktualisiert sich
-  selbst), *Testkamera (erzeugt)* zum Ausprobieren ohne vMix, oder *Keine*.
-  Eine gespeicherte Quelle, die gerade nicht im Netzwerk ist, ist mit
-  *(nicht im Netzwerk)* markiert; Jury Replay verbindet sich, sobald sie
-  auftaucht.
+- **Quelle:** eine Kamera an diesem Computer (Webcam oder Capture-Gerät,
+  unter *Kameras an diesem Computer*), eine NDI-Quelle aus dem Netzwerk
+  (unter *NDI-Quellen*), *Testkamera (erzeugt)* zum Ausprobieren ohne vMix,
+  oder *Keine*. Beide Listen aktualisieren sich selbst.
+  Eine gespeicherte Quelle, die gerade fehlt, ist mit *(nicht im Netzwerk)*
+  oder *(nicht angeschlossen)* markiert; Jury Replay verbindet sich, sobald
+  sie wieder da ist. Eine Kamera an diesem Computer kann nur einen Platz
+  versorgen.
+- **Kamerazugriff:** Wenn eine Kamera an diesem Computer zum ersten Mal
+  benutzt wird, fragt das System eventuell, ob Jury Replay die Kamera
+  benutzen darf. Mit **Erlauben** (auf macOS: **OK**) antworten. Wurde der
+  Zugriff verweigert, sagt die Zeile des Platzes das und wo man ihn erlaubt
+  (macOS: *Systemeinstellungen → Datenschutz & Sicherheit → Kamera*;
+  Windows: *Einstellungen → Datenschutz und Sicherheit → Kamera*, „Desktop-Apps
+  Zugriff auf Ihre Kamera gewähren“).
 - **Bezeichnung:** der Name auf dem Kamerabild (zum Beispiel „Front“,
   „Seite links“).
 - **Versatz:** zeigt diese Kamera um die eingestellte Zeit später
@@ -254,6 +266,9 @@ Protokolldateien. *Updates* zeigt, ob eine neuere Version verfügbar ist
 |---|---|
 | Eine Kamera zeigt **Kein Signal** | Prüfen, ob vMix diesen Ausgang über NDI sendet, und das Netzwerkkabel prüfen. Jury Replay verbindet sich von selbst wieder, sobald das Signal zurück ist. |
 | Eine Quelle ist *(nicht im Netzwerk)* | Wie oben. Der Name muss zu dem passen, was vMix sendet. |
+| Eine Kamera an diesem Computer ist *(nicht angeschlossen)* oder zeigt **Kein Signal (Kamera nicht angeschlossen)** | USB- oder HDMI-Kabel prüfen und ob die Kamera eingeschaltet ist. Jury Replay startet sie von selbst wieder, sobald sie zurück ist. |
+| **Kein Signal (kein Zugriff auf die Kamera …)** | Das System lässt Jury Replay die Kamera nicht benutzen. Dort erlauben, wo die Meldung es sagt, dann Jury Replay neu starten. |
+| **Kein Signal (Kamera wird von einem anderen Programm benutzt)** | Das andere Programm schließen (Videoanrufe, Kamera-App, OBS …). Jury Replay versucht es jede Sekunde neu. |
 | Eine Kamera läuft den anderen etwas voraus | Eingänge → **Versatz** bei dieser Kamera erhöhen, bis sie zu den anderen passt. |
 | Der Puffer enthält weniger als seine Länge | Diagnose zeigt „enthält X von Y s“. Direkt nach dem Start füllt er sich noch. Sonst vergrößert er sich von selbst. |
 | Der Jury-Bildschirm meldet **NDI konnte nicht geladen werden** | Ein Teil der Installation fehlt. Jury Replay neu installieren (siehe *Installieren*), dann neu starten. |

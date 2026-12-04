@@ -288,6 +288,7 @@ impl SourceName for recorder::Input {
         match &self.config.source {
             recorder::SourceKind::Ndi(n) => format!("NDI {n}"),
             recorder::SourceKind::Synthetic { .. } => "test camera".into(),
+            recorder::SourceKind::Device { name, .. } => format!("camera {name}"),
         }
     }
 }

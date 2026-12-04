@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the app's Info.plist by cargo-packager (crates/app/Cargo.toml).
+     macOS shows the camera text when it asks for camera access, which it
+     does the first time a camera on this computer is used as a source. -->
+<plist version="1.0">
+<dict>
+    <key>NSCameraUsageDescription</key>
+    <string>Jury Replay records the cameras connected to this computer so the jury can watch lifts again. / Jury Replay nimmt die Kameras an diesem Computer auf, damit die Jury Versuche noch einmal ansehen kann.</string>
+</dict>
+</plist>
