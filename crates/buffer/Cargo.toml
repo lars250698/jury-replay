@@ -7,4 +7,4 @@ publish.workspace = true
 description = "Ring buffer of encoded frames with time- and byte-based eviction"
 
 [dependencies]
-parking_lot = "0.12"
+parking_lot = "0.13"

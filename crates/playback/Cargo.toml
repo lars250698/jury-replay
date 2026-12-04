@@ -11,4 +11,4 @@ buffer = { path = "../buffer" }
 codec = { path = "../codec" }
 recorder = { path = "../recorder" }
 ndi = { path = "../ndi" }
-parking_lot = "0.12"
+parking_lot = "0.13"
