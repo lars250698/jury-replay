@@ -218,7 +218,12 @@ Ein Block pro Kameraplatz (1–4):
   sucht oder auf einen Sender wartet, fragt das System eventuell, ob es das
   Netzwerk benutzen darf. Mit **Erlauben** antworten (macOS: *Erlauben* für
   das lokale Netzwerk; Windows: für *private Netzwerke* erlauben, dafür
-  braucht es eventuell einen Administrator).
+  braucht es eventuell einen Administrator). Wird die Frage unter Windows
+  geschlossen oder abgebrochen, sperrt Windows Jury Replay: Ein Platz wartet
+  dann weiter auf seinen Sender, und es werden keine IP-Kameras gefunden.
+  Nachträglich erlauben unter *Windows-Sicherheit → Firewall- &
+  Netzwerkschutz → Zugriff von App durch Firewall zulassen* (**Jury Replay**
+  für *Privat* ankreuzen).
 - **Kamerazugriff:** Wenn eine Kamera an diesem Computer zum ersten Mal
   benutzt wird, fragt das System eventuell, ob Jury Replay die Kamera
   benutzen darf. Mit **Erlauben** (auf macOS: **OK**) antworten. Wurde der
@@ -313,7 +318,7 @@ Protokolldateien. *Updates* zeigt, ob eine neuere Version verfügbar ist
 | **Kein Signal (Stream beendet)** | Der Sender hat aufgehört. Jury Replay verbindet sich wieder, sobald er wieder sendet. |
 | **Kein Signal (warte auf den Sender an Port …)** | Es hat sich noch niemand verbunden. Die Adresse im Sender prüfen (die Einstellungen zeigen sie) und ob Handy oder Encoder im selben Netzwerk sind und senden. Unter Windows Jury Replay in der Firewall erlauben (siehe *Netzwerkzugriff*). |
 | **Kein Signal (Port … wird von einem anderen Programm benutzt)** | Ein anderes Programm oder ein anderer Platz wartet an diesem Port. Einen anderen **Port** wählen. |
-| Eine IP-Kamera steht nicht in der Liste | Sie bietet eventuell kein ONVIF, oder ONVIF ist auf ihrer Webseite ausgeschaltet. Ihre RTSP-Adresse als *Netzwerk-Stream* eintragen (steht in der Anleitung der Kamera). |
+| Eine IP-Kamera steht nicht in der Liste | Sie bietet eventuell kein ONVIF, oder ONVIF ist auf ihrer Webseite ausgeschaltet. Ihre RTSP-Adresse als *Netzwerk-Stream* eintragen (steht in der Anleitung der Kamera). Unter Windows prüfen, ob Jury Replay in der Firewall erlaubt ist (siehe *Netzwerkzugriff*). |
 | **falscher Benutzername oder falsches Passwort** nach *Verbinden* | Die Anmeldung der Webseite der Kamera verwenden. Bei manchen Kameras müssen ONVIF-Benutzer auf der Webseite eigens angelegt werden. |
 | Eine Kamera läuft den anderen etwas voraus | Eingänge → **Versatz** bei dieser Kamera erhöhen, bis sie zu den anderen passt. |
 | Der Puffer enthält weniger als seine Länge | Diagnose zeigt „enthält X von Y s“. Direkt nach dem Start füllt er sich noch. Sonst vergrößert er sich von selbst. |

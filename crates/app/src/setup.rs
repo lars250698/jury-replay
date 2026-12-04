@@ -384,7 +384,11 @@ impl Setup {
         let ip_cams: Vec<onvif::Camera> = self.ip_cameras.as_ref().map(|c| c.lock().clone()).unwrap_or_default();
         match cx.ndi_info {
             Ok(_) => ui.label(trf("NDI sources on the network: {} (the list updates by itself)", &[&found.len()])),
-            Err(e) => ui.colored_label(ERROR, trf("NDI isn't available: {}. Cameras on this computer, network streams and test cameras still work.", &[e])),
+            // The error ends with a full stop of its own.
+            Err(e) => ui.colored_label(
+                ERROR,
+                trf("NDI isn't available: {}. Cameras on this computer, network streams and test cameras still work.", &[&e.trim_end_matches('.')]),
+            ),
         };
         ui.label(trf("Cameras on this computer: {}", &[&devices.len()]));
         ui.label(trf("IP cameras on the network (ONVIF): {}", &[&ip_cams.len()]));
@@ -559,11 +563,16 @@ impl Setup {
                         ui.end_row();
                     }
                     if let Some(mut port) = stream::listener_port(&slot.source) {
+                        // The port on the label's row; the hint and addresses
+                        // below (a grid label sits level with the middle of
+                        // its row, so one tall cell would push it down).
                         ui.label(tr("Port"));
+                        if ui.add(egui::DragValue::new(&mut port).range(1024..=65535).speed(1.0)).changed() {
+                            slot.source = stream::listener_url(port);
+                        }
+                        ui.end_row();
+                        ui.label("");
                         ui.vertical(|ui| {
-                            if ui.add(egui::DragValue::new(&mut port).range(1024..=65535).speed(1.0)).changed() {
-                                slot.source = stream::listener_url(port);
-                            }
                             ui.label(RichText::new(tr("In the sender (e.g. Larix Broadcaster on a phone), enter one of these addresses:")).weak());
                             let addrs = onvif::local_ipv4();
                             if addrs.is_empty() {

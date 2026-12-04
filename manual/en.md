@@ -203,7 +203,11 @@ One block per camera slot (1–4):
 - **Network access:** the first time Jury Replay looks for IP cameras or
   waits for a sender, the system may ask whether it may use the network.
   Answer **Allow** (macOS: *Allow* for the local network; Windows: allow
-  it for *private networks*, which may need an administrator).
+  it for *private networks*, which may need an administrator). On Windows,
+  if the question is closed or cancelled, Windows blocks Jury Replay: a
+  slot then keeps waiting for its sender and no IP cameras are found. Allow
+  it afterwards in *Windows Security → Firewall & network protection →
+  Allow an app through firewall* (tick **Jury Replay** for *Private*).
 - **Camera access:** the first time a camera on this computer is used,
   the system may ask whether Jury Replay may use the camera. Answer
   **Allow** (on macOS: **OK**). If access was refused, the slot's line says
@@ -292,7 +296,7 @@ shows whether a newer version is available (see *Updating*).
 | **No signal (stream ended)** | The sender stopped. Jury Replay connects again when it starts sending. |
 | **No signal (waiting for the sender on port …)** | Nothing has called yet. Check the address in the sender (the settings show it) and that the phone or encoder is on the same network and sending. On Windows, allow Jury Replay in the firewall (see *Network access*). |
 | **No signal (port … is used by another program)** | Another program, or another slot, waits on that port. Choose a different **Port**. |
-| An IP camera isn't in the list | It may not offer ONVIF, or ONVIF is switched off in its web page. Enter its RTSP address as a *Network stream* (the camera's manual has it). |
+| An IP camera isn't in the list | It may not offer ONVIF, or ONVIF is switched off in its web page. Enter its RTSP address as a *Network stream* (the camera's manual has it). On Windows, check that Jury Replay is allowed in the firewall (see *Network access*). |
 | **wrong user name or password** after *Connect* | Use the login of the camera's web page. Some cameras need ONVIF users to be created separately in their web page. |
 | One camera is a little ahead of the others | Inputs → raise **Sync offset** on that camera until it matches the others. |
 | The buffer holds less than its length | Diagnostics says "holds X of Y s". Right after starting it's still filling. Otherwise it grows by itself. |

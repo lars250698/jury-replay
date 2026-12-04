@@ -493,7 +493,13 @@ mod tests {
                 _ => {}
             }
         };
-        assert_eq!(status, "server not reachable");
+        // On Windows FFmpeg doesn't see the refused connection and waits for
+        // the open timeout instead.
+        if cfg!(windows) {
+            assert!(["server not reachable", "no answer from the server"].contains(&status.as_str()), "{status}");
+        } else {
+            assert_eq!(status, "server not reachable");
+        }
         let t1 = Instant::now();
         drop(s);
         assert!(t1.elapsed() < Duration::from_secs(1), "dropping took {:?}", t1.elapsed());
