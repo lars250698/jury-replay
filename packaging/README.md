@@ -14,6 +14,13 @@ them from the run's **Artifacts**:
 - `jury-replay-macOS`: `Jury-Replay-<version>-macos-arm64.dmg`
 - `jury-replay-Windows`: `Jury-Replay-<version>-windows-x64-setup.exe`
 
+The macOS package job also runs the stream tests against the FFmpeg that
+goes into the app (the checks use Homebrew's). All builds use `--locked`,
+so a `Cargo.lock` that doesn't match `Cargo.toml` fails the run. Dependabot
+proposes updates for the actions and the Rust dependencies once a month.
+
+For a version tag, a separate job signs the update files (see *Updates*).
+The installers are built without the signing key.
 ## Making a release
 
 1. Set the new version in the root `Cargo.toml` (`[workspace.package]
@@ -38,9 +45,10 @@ built.
 
 ## By hand
 
-Once: `cargo install cargo-packager --locked` and
-`cargo install cargo-about --locked --features cli` (for the third-party
-notices).
+Once: `cargo install cargo-packager --locked --version 0.11.8` and
+`cargo install cargo-about --locked --version 0.9.3 --features cli` (for the
+third-party notices). CI uses the same versions; change them in
+`.github/workflows/ci.yml` too.
 
 Both need the NDI 6 SDK installed
 (https://ndi.video/for-developers/ndi-sdk/): its library goes into the
@@ -94,8 +102,13 @@ it works (`crates/app/src/update.rs`):
   finished app); it replaces the app in place and starts again.
 - Windows: the update is the setup `.exe`; it runs with a progress bar
   only, closes the app and starts the new version.
-- CI signs the update files (`package-macos.sh` and the Windows packaging
-  step) and the release job writes `latest.json` and attaches everything.
+- The package jobs build the update files without the key. For a version
+  tag, the **Sign updates** job downloads them and signs them with
+  `cargo packager signer sign`; only that one step has the key in its
+  environment, and nothing in it compiles code or runs a downloaded
+  installer. The release job then writes `latest.json` and attaches
+  everything. (`package-macos.sh` still signs by itself when
+  `UPDATE_SIGNING_KEY` is set, for building by hand.)
 
 While `packaging/update-key.pub` is empty, updates are off: the app says
 "not available in this copy" and CI only warns.
@@ -108,9 +121,12 @@ While `packaging/update-key.pub` is empty, updates are off: the app says
    ```
 2. Copy the contents of `~/jury-replay-update.key.pub` into
    `packaging/update-key.pub` and commit it.
-3. On GitHub → Settings → Secrets and variables → Actions, add
-   `UPDATE_SIGNING_KEY` (the contents of `~/jury-replay-update.key`) and,
-   if you set one, `UPDATE_SIGNING_KEY_PASSWORD`.
+3. On GitHub → Settings → Environments, make the environment
+   `release-signing` (the `sign` job in `ci.yml` uses it) and add its
+   secrets `UPDATE_SIGNING_KEY` (the contents of `~/jury-replay-update.key`)
+   and, if you set one, `UPDATE_SIGNING_KEY_PASSWORD`. Only that job can
+   read them. Recommended: make yourself a required reviewer there, so
+   every release waits for your approval before anything is signed.
 4. Keep the private key somewhere safe (password manager). Lost, installed
    copies can't be updated any more and need a manual reinstall with a new
    key.
@@ -152,23 +168,31 @@ The app looks for its own copy first (next to the exe on Windows,
 
 SRT, RTSP and RTMP streams are received and decoded with FFmpeg, linked
 **statically** into the program, so the installers carry no extra libraries
-and the app can't start without them. Only the parts needed are built:
-FFmpeg's libavformat, libavcodec, libavutil and libswscale, with SRT and a
-TLS library, no GPL parts. The app is open source, which together with the
-notices (below) is what the LGPL asks for static linking.
+and the app can't start without them. Built are FFmpeg's libavformat,
+libavcodec, libavutil and libswscale with all of FFmpeg's own decoders,
+demuxers, parsers and protocols, the same on both platforms, so whatever a
+camera or encoder sends plays on either; plus SRT and a TLS library. No
+encoders or muxers (the app only receives) and no GPL parts. The app is
+open source, which together with the notices (below) is what the LGPL asks
+for static linking.
 
 - **macOS:** `packaging/build-ffmpeg.sh` downloads FFmpeg, SRT and mbedTLS
   (versions and SHA-256 checksums in the script), builds them into
   `target/ffmpeg` and skips that when the build is already there. mbedTLS
-  makes FFmpeg LGPL version 3. Video decoders: H.264, HEVC, MJPEG, MPEG-2
-  and MPEG-4 Part 2 (older IP cameras); Windows has all of FFmpeg's own.
-  CI caches the result per script version. `package-macos.sh` runs it and
-  checks that the app links no FFmpeg from the computer.
+  makes FFmpeg LGPL version 3. CI caches the result per script version.
+  `package-macos.sh` runs it and checks that the app links no FFmpeg from
+  the computer.
 - **Windows:** `packaging/vcpkg-ffmpeg.ps1` builds FFmpeg and SRT (with
-  OpenSSL) with vcpkg as static libraries (`x64-windows-static-md`). CI caches
-  vcpkg's built packages (`.github/actions/windows-ffmpeg`): a build takes
-  20–30 minutes, so only the first run after vcpkg or the runner's compiler
-  changes builds; later ones restore in about a minute.
+  OpenSSL) with vcpkg as static libraries, release builds only (the
+  triplet `x64-windows-static-md-release` in `packaging/vcpkg/triplets`), in
+  the versions that `packaging/vcpkg/vcpkg.json` pins: its registry
+  `baseline` is a commit of microsoft/vcpkg, which vcpkg fetches and takes
+  the ports and versions from. The runner's own vcpkg only provides the
+  program, so an older vcpkg on the runner image doesn't matter. CI caches
+  the finished libraries (`.github/actions/windows-ffmpeg`), keyed on
+  `packaging/vcpkg`, the script and the compiler's version (major.minor):
+  only the first run after one of those changes builds; later ones restore
+  in about a minute.
 - The feature `bundled-ffmpeg` (crates/app) links this static FFmpeg; the
   installers are built with it. Without it the app links the FFmpeg that
   pkg-config finds as a library, which is fine for development (Homebrew's
@@ -179,9 +203,11 @@ notices (below) is what the LGPL asks for static linking.
   After rebuilding FFmpeg any other way: `cargo clean -p ffmpeg-sys-next`
   (and with `--release`).
 
-To update FFmpeg, SRT or mbedTLS, change the version and checksum in
-`build-ffmpeg.sh` (and the versions in `packaging/licences/ffmpeg.txt`);
-`ffmpeg-next` in `crates/stream` must support that FFmpeg version.
+To update FFmpeg, SRT or mbedTLS on macOS, change the version and checksum
+in `build-ffmpeg.sh`; on Windows, set the `baseline` in
+`packaging/vcpkg/vcpkg.json` to a newer microsoft/vcpkg commit. Update the versions
+in `packaging/licences/ffmpeg.txt` too. `ffmpeg-next` in `crates/stream`
+must support that FFmpeg version.
 
 ## Signing
 

@@ -140,8 +140,9 @@ choose the cameras, then press **Done**.
 The display stays on and the computer doesn't sleep while Jury Replay runs.
 
 If Jury Replay ever ends because of an internal error, it starts again by
-itself within a few seconds. The footage recorded before is lost; the
-settings show a note and the log has the details.
+itself within a few seconds. If the screen freezes and stays frozen for
+more than a minute, it is restarted the same way. The footage recorded
+before is lost; the settings show a note and the log has the details.
 
 ### Opening the settings
 
@@ -150,8 +151,11 @@ the timeline). If a PIN is set,
 enter it and press **Open** (or Enter). A wrong PIN just means a short
 pause before you can try again.
 
-The settings panel opens on the right; the jury screen stays usable on the
-left. Changes are saved when you press **Done**.
+The settings panel opens on the right; the jury screen on the left can still
+be used with the mouse. Keys and the jog wheel do nothing while the settings
+are open, and replay doesn't go back to live by itself, so close them when
+you're done. Changes are saved when you press
+**Done**.
 
 ![The settings panel on the right, the jury screen still usable on the left](images/settings.jpg)
 
@@ -180,7 +184,10 @@ One block per camera slot (1–4):
     or IP address and that port: `srt://vmix-pc:9000`.
   - **RTSP** (IP cameras): the camera's stream address, e.g.
     `rtsp://192.168.1.20/stream1`. With a password:
-    `rtsp://user:password@192.168.1.20/stream1`.
+    `rtsp://user:password@192.168.1.20/stream1`. The log hides the
+    password, but the settings file stores the address as plain text, like
+    the settings PIN: use a camera login made for this, not an important
+    one.
   - **RTMP:** the address on the RTMP server that vMix or the camera
     streams to, e.g. `rtmp://server/live/front`.
 
@@ -235,8 +242,10 @@ again.
 - **JPEG quality:** picture quality of the recording (50–95). 85 is the
   tested default; higher uses more memory.
 - **Memory estimate:** how much RAM the buffer will take, per camera and in
-  total, compared with the memory of this computer. Red means it's too much:
-  choose a shorter buffer or a lower quality.
+  total, compared with the memory of this computer. Each camera's buffer is
+  limited to what the computer can spare. Red means that limit is reached:
+  the buffer will hold less than the length you set. Choose a shorter buffer
+  or a lower quality.
 
 Changes here also restart recording when applied.
 
@@ -277,6 +286,8 @@ These take effect at once, without restarting recording.
 For checking and troubleshooting: NDI version, memory and CPU use, screen
 rate, where the settings file and the log file are, and per camera the
 frame rate, dropped frames, buffer fill, signal losses and restarts.
+*Thinned* counts frames left out on purpose because the camera sends
+faster than the app records (60 frames per second); that is not a fault.
 **Show the log folder** opens the folder with the log files. *Updates*
 shows whether a newer version is available (see *Updating*).
 

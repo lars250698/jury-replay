@@ -10,9 +10,10 @@ version 3, also below). FFmpeg is a trademark of Fabrice Bellard.
   and mbedTLS 3.6.8 (Apache License 2.0) by packaging/build-ffmpeg.sh in
   Jury Replay's source code, which lists the source archives and the exact
   configuration.
-- Windows: FFmpeg, SRT and OpenSSL (Apache License 2.0) as built by vcpkg
-  (https://vcpkg.io) with the configuration in .github/workflows/ci.yml in
-  Jury Replay's source code.
+- Windows: FFmpeg 9.1, built with SRT 1.5.7 and OpenSSL 3.5.10 (Apache
+  License 2.0) by vcpkg (https://vcpkg.io) with packaging/vcpkg-ffmpeg.ps1
+  and packaging/vcpkg/vcpkg.json in Jury Replay's source code, which pin
+  the versions and give the configuration.
 
 The source code of these libraries is available from ffmpeg.org,
 github.com/Haivision/srt, github.com/Mbed-TLS/mbedtls and openssl.org.

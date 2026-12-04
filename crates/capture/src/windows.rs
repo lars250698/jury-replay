@@ -247,17 +247,24 @@ fn read_loop(reader: &IMFSourceReader, shared: &Shared, stop: &AtomicBool) {
         unsafe {
             let Ok(buf) = sample.ConvertToContiguousBuffer() else { continue };
             let len = frame_len(format, stride, h);
-            if let Ok(b2) = buf.cast::<IMF2DBuffer>() {
-                let (mut p, mut pitch) = (std::ptr::null_mut(), 0i32);
-                if b2.Lock2D(&mut p, &mut pitch).is_ok() {
+            // Lock2DSize also says how long the buffer is, so a short one
+            // (or rows padded differently than the media type says) is
+            // never read past its end.
+            if let Ok(b2) = buf.cast::<IMF2DBuffer2>() {
+                let (mut p, mut pitch, mut start, mut size) = (std::ptr::null_mut(), 0i32, std::ptr::null_mut(), 0u32);
+                if b2.Lock2DSize(MF2DBuffer_LockFlags_Read, &mut p, &mut pitch, &mut start, &mut size).is_ok() {
                     // Bottom-up rows don't happen with YUV; skip if they do.
-                    if !p.is_null() && pitch > 0 {
+                    let fits = !p.is_null() && pitch > 0 && fits_in(start as usize, size as usize, p as usize, frame_len(format, pitch as usize, h));
+                    if fits {
                         let pitch = pitch as usize;
                         let src = std::slice::from_raw_parts(p, frame_len(format, pitch, h));
                         shared.deliver(w, h, pitch, format, |dst| dst.copy_from_slice(src));
                     }
                     let _ = b2.Unlock2D();
-                    continue;
+                    if fits {
+                        continue;
+                    }
+                    // Otherwise try the plain lock below, which checks too.
                 }
             }
             let (mut p, mut cur) = (std::ptr::null_mut(), 0u32);
@@ -270,6 +277,12 @@ fn read_loop(reader: &IMFSourceReader, shared: &Shared, stop: &AtomicBool) {
             }
         }
     }
+}
+
+/// Whether `need` bytes from address `from` lie within the buffer of `size`
+/// bytes at `start`.
+fn fits_in(start: usize, size: usize, from: usize, need: usize) -> bool {
+    from >= start && (from - start).checked_add(need).is_some_and(|end| end <= size)
 }
 
 /// The reading thread. Stopped (and waited for, so the device is free again)
@@ -332,5 +345,20 @@ pub(crate) fn open(id: &str, shared: Arc<Shared>) -> Result<(Inner, Mode), Error
             inner.thread.take();
             Err(Error::Other("the device didn't respond".into()))
         }
+    }
+}
+
+#[cfg(test)]
+mod buffer_tests {
+    use super::fits_in;
+
+    #[test]
+    fn a_frame_must_fit_in_the_locked_buffer() {
+        assert!(fits_in(1000, 100, 1000, 100));
+        assert!(!fits_in(1000, 100, 1000, 101), "one byte short");
+        assert!(fits_in(1000, 100, 1010, 90), "rows start inside the buffer");
+        assert!(!fits_in(1000, 100, 1010, 91));
+        assert!(!fits_in(1000, 100, 990, 10), "rows start before the buffer");
+        assert!(!fits_in(1000, 100, 1000, usize::MAX));
     }
 }

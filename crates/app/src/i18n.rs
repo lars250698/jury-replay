@@ -112,7 +112,7 @@ fn status_in(l: Lang, s: &str) -> String {
     if l == Lang::En {
         return s.to_owned();
     }
-    const PARTS: [(&str, &str); 38] = [
+    const PARTS: [(&str, &str); 39] = [
         ("connection lost, retrying", "Verbindung verloren, neuer Versuch"),
         ("connecting", "verbindet"),
         (" (measured ", " (gemessen "),
@@ -144,6 +144,7 @@ fn status_in(l: Lang, s: &str) -> String {
         ("can't decode the video", "Video kann nicht dekodiert werden"),
         ("can't convert the picture", "Bild kann nicht umgewandelt werden"),
         ("stream error: ", "Stream-Fehler: "),
+        ("the receiver stopped, starting it again", "der Empfang ist ausgefallen, startet neu"),
         ("waiting for the sender on port ", "warte auf den Sender an Port "),
         ("the sender stopped", "der Sender hat aufgehört"),
         (" is used by another program", " wird von einem anderen Programm benutzt"),
@@ -219,8 +220,8 @@ fn german(en: &str) -> Option<&'static str> {
 
         // Settings panel
         "Done" => "Fertig",
-        "Changes are saved when you leave the settings. The jury screen stays usable on the left." => {
-            "Änderungen werden beim Schließen gespeichert. Die Jury-Ansicht links bleibt bedienbar."
+        "Changes are saved when you leave the settings. On the jury screen on the left only the mouse works meanwhile: keys and the jog wheel are off until the settings are closed." => {
+            "Änderungen werden beim Schließen gespeichert. In der Jury-Ansicht links geht solange nur die Maus: Tasten und Jog-Rad sind aus, bis die Einstellungen geschlossen sind."
         }
         "Inputs" => "Eingänge",
         "Buffer" => "Puffer",
@@ -330,8 +331,8 @@ fn german(en: &str) -> Option<&'static str> {
         " (assumed)" => " (angenommen)",
         "{} GB" => "{} GB",
         "Total ≈ {} GB of RAM" => "Gesamt ≈ {} GB RAM",
-        "More than this computer can spare ({} GB installed). Use a shorter buffer or a lower quality." => {
-            "Mehr, als dieser Computer übrig hat ({} GB eingebaut). Kürzeren Puffer oder geringere Qualität wählen."
+        "This computer can't spare the memory for the whole length ({} GB installed): the buffer will hold less than set. Use a shorter buffer or a lower quality." => {
+            "Dieser Computer hat nicht genug Speicher für die ganze Länge übrig ({} GB eingebaut): Der Puffer hält weniger als eingestellt. Kürzeren Puffer oder geringere Qualität wählen."
         }
         "Leaves little memory for anything else ({} GB installed)." => "Lässt wenig Speicher für anderes übrig ({} GB eingebaut).",
         "This computer has {} GB." => "Dieser Computer hat {} GB.",
@@ -392,7 +393,7 @@ fn german(en: &str) -> Option<&'static str> {
         "Show the log folder" => "Protokollordner zeigen",
         "none (couldn't create one; see the terminal output)" => "keine (konnte nicht angelegt werden; siehe Terminalausgabe)",
         "Camera {} (slot {})" => "Kamera {} (Platz {})",
-        "{} fps   encode {} ms   drops: queue {} source {}" => "{} fps   Kodieren {} ms   verworfen: Warteschlange {} Quelle {}",
+        "{} fps   encode {} ms   drops: queue {} source {}   thinned {}" => "{} fps   Kodieren {} ms   verworfen: Warteschlange {} Quelle {}   ausgedünnt {}",
         "buffer {} s   {} of {} MB   cache {} MB" => "Puffer {} s   {} von {} MB   Cache {} MB",
         "signal ok" => "Signal ok",
         "NO SIGNAL" => "KEIN SIGNAL",

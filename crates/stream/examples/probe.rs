@@ -23,6 +23,10 @@ fn main() {
             }
             stream::Next::Status(why) => println!("{:>6.1} s  {why}", t0.elapsed().as_secs_f64()),
             stream::Next::Timeout => {}
+            stream::Next::Ended => {
+                println!("the receiving thread ended");
+                break;
+            }
         }
     }
     if let Some(f) = first {

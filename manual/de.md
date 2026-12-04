@@ -149,7 +149,9 @@ Solange Jury Replay läuft, bleibt der Bildschirm an und der Computer geht
 nicht in den Ruhezustand.
 
 Sollte Jury Replay wegen eines internen Fehlers einmal beendet werden,
-startet es sich innerhalb weniger Sekunden selbst neu. Die Aufnahmen davor
+startet es sich innerhalb weniger Sekunden selbst neu. Bleibt der
+Bildschirm länger als eine Minute stehen, wird es ebenso neu gestartet.
+Die Aufnahmen davor
 sind dann verloren; die Einstellungen zeigen einen Hinweis, Details stehen
 im Protokoll.
 
@@ -160,8 +162,11 @@ der Zeitleiste). Ist eine PIN gesetzt, diese
 eingeben und auf **Öffnen** klicken (oder Enter). Nach einer falschen PIN
 gibt es nur eine kurze Pause, dann geht es weiter.
 
-Die Einstellungen öffnen sich rechts; die Jury-Ansicht links bleibt
-bedienbar. Änderungen werden mit **Fertig** gespeichert.
+Die Einstellungen öffnen sich rechts; die Jury-Ansicht links lässt sich
+weiter mit der Maus bedienen. Tasten und Jog-Rad tun nichts, solange die
+Einstellungen offen sind, und die Wiedergabe kehrt nicht von selbst zu LIVE
+zurück. Darum die Einstellungen schließen, wenn Sie fertig sind.
+Änderungen werden mit **Fertig** gespeichert.
 
 ![Die Einstellungen rechts, die Jury-Ansicht links bleibt bedienbar](images/settings-de.jpg)
 
@@ -192,7 +197,10 @@ Ein Block pro Kameraplatz (1–4):
     IP-Adresse des vMix-Computers und der Port: `srt://vmix-pc:9000`.
   - **RTSP** (IP-Kameras): die Stream-Adresse der Kamera, z. B.
     `rtsp://192.168.1.20/stream1`. Mit Passwort:
-    `rtsp://benutzer:passwort@192.168.1.20/stream1`.
+    `rtsp://benutzer:passwort@192.168.1.20/stream1`. Das Protokoll
+    verbirgt das Passwort, aber die Einstellungsdatei speichert die Adresse
+    im Klartext, wie die Einstellungs-PIN: dafür eine eigene
+    Kamera-Anmeldung nehmen, keine wichtige.
   - **RTMP:** die Adresse auf dem RTMP-Server, zu dem vMix oder die Kamera
     sendet, z. B. `rtmp://server/live/front`.
 
@@ -255,7 +263,9 @@ einmal gefragt.
   getestete Standardwert; höher braucht mehr Speicher.
 - **Speicherbedarf (geschätzt):** wie viel Arbeitsspeicher der Puffer
   braucht, pro Kamera und insgesamt, verglichen mit dem Speicher dieses
-  Computers. Rot heißt: zu viel. Dann einen kürzeren Puffer oder eine
+  Computers. Der Puffer jeder Kamera ist auf das begrenzt, was der Computer
+  übrig hat. Rot heißt: Diese Grenze ist erreicht, der Puffer hält weniger
+  als die eingestellte Länge. Dann einen kürzeren Puffer oder eine
   geringere Qualität wählen.
 
 Auch diese Änderungen starten beim Übernehmen die Aufnahme neu.
@@ -298,7 +308,9 @@ Diese Einstellungen wirken sofort, ohne die Aufnahme neu zu starten.
 Zum Prüfen und zur Fehlersuche: NDI-Version, Speicher- und CPU-Last,
 Bildschirmrate, wo Einstellungsdatei und Protokolldatei liegen, und pro
 Kamera Bildrate, verworfene Bilder, Pufferfüllung, Signalverluste und
-Neustarts. **Protokollordner zeigen** öffnet den Ordner mit den
+Neustarts. *Ausgedünnt* zählt Bilder, die mit Absicht ausgelassen werden,
+weil die Kamera schneller sendet, als die App aufnimmt (60 Bilder pro
+Sekunde); das ist kein Fehler. **Protokollordner zeigen** öffnet den Ordner mit den
 Protokolldateien. *Updates* zeigt, ob eine neuere Version verfügbar ist
 (siehe *Aktualisieren*).
 

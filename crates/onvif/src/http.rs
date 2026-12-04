@@ -56,9 +56,58 @@ pub fn post(url: &str, content_type: &str, body: &str, extra: &str) -> std::io::
         body.len()
     );
     s.write_all(request.as_bytes())?;
-    let mut raw = Vec::new();
-    s.take(MAX_RESPONSE as u64).read_to_end(&mut raw)?;
+    let raw = read_answer(&mut s)?;
     parse(&raw).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "not an HTTP answer"))
+}
+
+/// Reads until the answer is complete. Some cameras keep the connection
+/// open despite `Connection: close`, so this stops at the end of the body
+/// instead of waiting for the camera to hang up.
+fn read_answer(s: &mut impl Read) -> std::io::Result<Vec<u8>> {
+    use std::io::ErrorKind;
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        match s.read(&mut buf) {
+            Ok(0) => return Ok(raw),
+            Ok(n) => {
+                raw.extend_from_slice(&buf[..n]);
+                if complete(&raw) == Some(true) || raw.len() >= MAX_RESPONSE {
+                    return Ok(raw);
+                }
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            // Timed out: an answer without a length ends when the camera
+            // stops sending; take what came if that's such an answer.
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) && complete(&raw) == Some(false) => {
+                return Ok(raw);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Whether `raw` holds a whole answer: `None` while the header or a body
+/// of known length is still incomplete, `Some(true)` when it is complete,
+/// `Some(false)` when the header is complete but says no length (the body
+/// ends when the connection does).
+fn complete(raw: &[u8]) -> Option<bool> {
+    let split = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&raw[..split]);
+    let body = &raw[split + 4..];
+    let header = |name: &str| {
+        head.lines().skip(1).find_map(|l| {
+            let (n, v) = l.split_once(':')?;
+            n.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_owned())
+        })
+    };
+    if header("Transfer-Encoding").is_some_and(|v| v.eq_ignore_ascii_case("chunked")) {
+        return dechunk(body).map(|_| true);
+    }
+    match header("Content-Length").and_then(|v| v.parse::<usize>().ok()) {
+        Some(len) => (body.len() >= len).then_some(true),
+        None => Some(false),
+    }
 }
 
 fn parse(raw: &[u8]) -> Option<Response> {
@@ -140,6 +189,36 @@ mod tests {
         assert_eq!((r.status, r.body.as_str(), r.header("content-type")), (200, "hello", Some("x")));
         let r = parse(b"HTTP/1.1 401 Unauthorized\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n6;x=y\r\npedia \r\n0\r\n\r\n").unwrap();
         assert_eq!((r.status, r.body.as_str()), (401, "Wikipedia "));
+    }
+
+    #[test]
+    fn knows_when_an_answer_is_complete() {
+        assert_eq!(complete(b"HTTP/1.1 200 OK\r\nContent-Len"), None);
+        assert_eq!(complete(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel"), None);
+        assert_eq!(complete(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"), Some(true));
+        assert_eq!(complete(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n"), None);
+        assert_eq!(complete(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nWiki\r\n0\r\n\r\n"), Some(true));
+        assert_eq!(complete(b"HTTP/1.0 200 OK\r\n\r\nuntil close"), Some(false));
+    }
+
+    /// A camera that answers and then keeps the connection open.
+    #[test]
+    fn an_answer_is_taken_without_waiting_for_the_camera_to_hang_up() {
+        use std::net::TcpListener;
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = c.read(&mut buf);
+            c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<ok/>\n").unwrap();
+            std::thread::sleep(Duration::from_secs(8)); // doesn't hang up
+        });
+        let t0 = std::time::Instant::now();
+        let r = post(&format!("http://127.0.0.1:{port}/onvif"), "text/xml", "<x/>", "").unwrap();
+        assert_eq!((r.status, r.body.as_str()), (200, "<ok/>\n"));
+        assert!(t0.elapsed() < Duration::from_secs(3), "took {:?}", t0.elapsed());
+        drop(server); // not joined: it is still sleeping
     }
 
     #[test]

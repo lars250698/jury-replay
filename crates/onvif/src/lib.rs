@@ -98,6 +98,10 @@ fn multicast_socket(ip: Ipv4Addr) -> std::io::Result<UdpSocket> {
 /// Sends the probes from each socket to each target and gathers answers.
 fn probe(sockets: &[UdpSocket], targets: &[SocketAddr], wait: Duration) -> Vec<Camera> {
     // Some cameras only answer one of the two types.
+    // No network: nothing to wait for (and the loop below would spin).
+    if sockets.is_empty() {
+        return Vec::new();
+    }
     let probes = [probe_message("dn:NetworkVideoTransmitter"), probe_message("tds:Device")];
     for s in sockets {
         let _ = s.set_read_timeout(Some(Duration::from_millis(100)));

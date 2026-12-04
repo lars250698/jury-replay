@@ -264,6 +264,27 @@ impl Ring {
         Ok(seq)
     }
 
+    /// Evict frames older than `now_us − window`, also when no new frame
+    /// arrives (`push` only evicts by the newest frame). A source that stopped
+    /// then loses its footage on schedule instead of keeping it until it
+    /// sends again. May leave the ring empty.
+    pub fn expire(&self, now_us: i64) {
+        let mut g = self.inner.write();
+        let cutoff = now_us.saturating_sub(g.window_us);
+        while g.entries.front().is_some_and(|e| e.meta.pts_us < cutoff) {
+            g.pop_front();
+            g.evicted_by_time += 1;
+        }
+    }
+
+    /// Average time between stored frames (µs), once there are two.
+    pub fn frame_interval_us(&self) -> Option<i64> {
+        let g = self.inner.read();
+        let (first, last) = (g.entries.front()?, g.entries.back()?);
+        let n = g.entries.len() as i64 - 1;
+        (n > 0).then(|| (last.meta.pts_us - first.meta.pts_us) / n)
+    }
+
     /// Metadata of the frame shown at time `pts_us`: the newest frame with
     /// `pts <= pts_us`. `None` if `pts_us` is before the oldest frame.
     pub fn meta_at(&self, pts_us: i64) -> Option<FrameMeta> {

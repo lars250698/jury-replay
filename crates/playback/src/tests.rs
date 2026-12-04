@@ -327,3 +327,84 @@ fn sync_offset_delays_a_camera_live_and_in_replay() {
     assert_eq!(e.bounds().oldest, Some(T0));
     wait(&mut e, now, "no delay any more", |v| v.tiles[1].as_ref().is_some_and(|p| p.seq == Some(wa)));
 }
+
+/// A ring with a real time window, frames every `period` from `start` to `end`.
+fn windowed_ring(window_s: u64, start: i64, period: i64, end: i64) -> Arc<Ring> {
+    let r = Arc::new(Ring::with_capacity(Duration::from_secs(window_s), 64 << 20));
+    push_frames(&r, start, period, end);
+    r
+}
+
+fn push_frames(r: &Ring, start: i64, period: i64, end: i64) {
+    let j = jpeg();
+    let mut t = start;
+    while t < end {
+        r.push(t, 64, 32, None, &j).unwrap();
+        t += period;
+    }
+}
+
+#[test]
+fn a_camera_that_stops_sending_does_not_freeze_or_hold_back_the_others() {
+    // 10 s buffer. Camera 1 sends all along; camera 2 stopped at T0 + 5 s and
+    // its footage stays (no new frame evicts it).
+    let s = 1000 * MS;
+    let live = windowed_ring(10, T0, 40 * MS, T0 + 30 * s);
+    let stopped = windowed_ring(10, T0, 40 * MS, T0 + 5 * s);
+    let mut e = engine(vec![input(live.clone()), input(stopped.clone())]);
+    let now = T0 + 30 * s;
+
+    // The oldest moment follows the camera that still sends.
+    assert_eq!(e.bounds().oldest, live.oldest().map(|m| m.pts_us));
+
+    // In replay the stopped camera shows nothing, not its last picture.
+    e.act_at(Action::Seek(T0 + 25 * s), now);
+    let v = wait(&mut e, now, "camera 1's frame", |v| v.tiles[0].is_some());
+    assert!(v.tiles[1].is_none(), "camera 2 had no signal at that moment: {:?}", v.tiles[1]);
+
+    // While a camera's own footage lasts, it is shown as before.
+    let mut e2 = engine(vec![input(live.clone()), input(windowed_ring(600, T0 + 20 * s, 40 * MS, T0 + 30 * s))]);
+    e2.act_at(Action::Seek(T0 + 25 * s), now);
+    wait(&mut e2, now, "both cameras", |v| v.tiles.iter().all(|t| t.is_some()));
+
+    // Frame steps on the enlarged, stopped camera never go backwards.
+    e.set_focus(Some(1));
+    let before = e.tick_at(now).position.unwrap();
+    e.act_at(Action::Step(1), now);
+    let after = e.tick_at(now).position.unwrap();
+    assert!(after >= before, "Step(1) moved back from {before} to {after}");
+
+    // Paused longer than the buffer holds: back to live, as with all cameras sending.
+    push_frames(&live, T0 + 30 * s, 40 * MS, T0 + 40 * s);
+    let v = e.tick_at(T0 + 40 * s);
+    assert_eq!(v.mode, Mode::Live, "the paused moment aged out of camera 1's footage");
+}
+
+#[test]
+fn with_live_at_oldest_off_playback_goes_on_past_a_stopped_camera() {
+    let s = 1000 * MS;
+    let live = windowed_ring(10, T0, 40 * MS, T0 + 30 * s);
+    let stopped = windowed_ring(10, T0, 40 * MS, T0 + 5 * s);
+    let cfg = EngineConfig { playhead: PlayheadConfig { live_at_oldest: false, ..Default::default() }, ..Default::default() };
+    let mut e = Engine::new(vec![input(live.clone()), input(stopped)], cfg, Arc::new(|| {}));
+    e.act_at(Action::Seek(T0 + 21 * s), T0 + 30 * s);
+    push_frames(&live, T0 + 30 * s, 40 * MS, T0 + 40 * s);
+    let v = e.tick_at(T0 + 40 * s);
+    assert_eq!(v.mode, Mode::Playing, "plays on from the oldest footage");
+    assert!(v.position.unwrap() >= live.oldest().unwrap().pts_us);
+}
+
+#[test]
+fn enlarging_a_camera_paused_on_an_unstored_frame_shows_it_sharp() {
+    // The live frame on screen at the pause never made it into the ring.
+    let r = ring(T0, 33 * MS, T0 + 1000 * MS);
+    let inp = input(r.clone());
+    *inp.live.lock() = Some(live_frame(T0 + 1023 * MS));
+    let mut e = engine(vec![inp]);
+    let v = wait(&mut e, T0 + 1030 * MS, "live picture", |v| v.tiles[0].is_some());
+    assert_eq!(v.tiles[0].as_ref().unwrap().scale, Scale::Half);
+    e.act_at(Action::PlayPause, T0 + 1030 * MS);
+    e.set_focus(Some(0));
+    let v = wait(&mut e, T0 + 1040 * MS, "a full-size picture", |v| v.tiles[0].as_ref().is_some_and(|p| p.scale == Scale::Full));
+    assert!(v.tiles[0].as_ref().unwrap().seq.is_some(), "the stored frame just before");
+}

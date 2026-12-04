@@ -3,9 +3,9 @@
 #
 #   packaging/package-macos.sh
 #
-# Needs: cargo-packager (cargo install cargo-packager --locked), cargo-about
-# for the third-party notices (cargo install cargo-about --locked --features
-# cli), Homebrew's
+# Needs: cargo-packager (cargo install cargo-packager --locked --version
+# 0.11.8), cargo-about for the third-party notices (cargo install cargo-about
+# --locked --version 0.9.3 --features cli), Homebrew's
 # jpeg-turbo (linked statically, see .cargo/config.toml), cmake (for
 # packaging/build-ffmpeg.sh, which builds the FFmpeg the app links statically
 # into target/ffmpeg the first time) and the NDI 6 SDK
@@ -17,9 +17,10 @@
 # Developer ID ("Developer ID Application: Name (TEAMID)") it is signed with
 # the hardened runtime; notarize the .dmg afterwards with `xcrun notarytool`.
 #
-# Updates: with UPDATE_SIGNING_KEY (and UPDATE_SIGNING_KEY_PASSWORD if the
-# key has one) it also writes the signed update, the app as .app.tar.gz plus
-# its .sig (see packaging/README.md, "Updates").
+# Updates: it also writes the update, the app as .app.tar.gz. With
+# UPDATE_SIGNING_KEY (and UPDATE_SIGNING_KEY_PASSWORD if the key has one) it
+# signs it too, writing its .sig (see packaging/README.md, "Updates"). CI
+# builds without the key and signs in a separate job.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -56,16 +57,18 @@ else
 fi
 codesign --verify --deep --strict "$app"
 
-# The update: the finished (signed) app, packed with the .app folder at the
-# top, which is what the updater unpacks into /Applications.
+# The update: the finished (code-signed) app, packed with the .app folder at
+# the top, which is what the updater unpacks into /Applications.
+update="target/packages/Jury-Replay-$version-macos-$arch.app.tar.gz"
+rm -f "$update" "$update.sig"
+COPYFILE_DISABLE=1 tar -czf "$update" -C target/packages "Jury Replay.app"
 if [ -n "${UPDATE_SIGNING_KEY:-}" ]; then
-    update="target/packages/Jury-Replay-$version-macos-$arch.app.tar.gz"
-    rm -f "$update" "$update.sig"
-    COPYFILE_DISABLE=1 tar -czf "$update" -C target/packages "Jury Replay.app"
     CARGO_PACKAGER_SIGN_PRIVATE_KEY="$UPDATE_SIGNING_KEY" \
         CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD="${UPDATE_SIGNING_KEY_PASSWORD:-}" \
         cargo packager signer sign "$update"
     echo "built $update (signed)"
+else
+    echo "built $update (not signed for updates)"
 fi
 
 # A plain disk image: the app and a shortcut to Applications to drag it to.
