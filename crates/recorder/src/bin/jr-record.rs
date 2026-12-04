@@ -7,6 +7,7 @@
 //! SOURCES (default: 4 synthetic 1080p30 cameras):
 //!   --ndi "HOST (Name)"     an NDI source by name (repeat, up to 4)
 //!   --ndi-auto [FILTER]     the first four NDI sources found (names containing FILTER)
+//!   --stream URL            an RTSP, SRT or RTMP address (repeat, up to 4)
 //!   --synthetic N           N synthetic cameras
 //! --seconds 0 runs until Ctrl+C. --verify decodes random stored frames at
 //! every report to check the buffer's content.
@@ -22,6 +23,7 @@ const MAX_INPUTS: usize = 4;
 
 struct Args {
     ndi: Vec<String>,
+    streams: Vec<String>,
     ndi_auto: Option<String>,
     synthetic: Option<usize>,
     window: f64,
@@ -47,6 +49,7 @@ fn usage(msg: &str) -> ! {
 fn parse() -> Args {
     let mut a = Args {
         ndi: vec![],
+        streams: vec![],
         ndi_auto: None,
         synthetic: None,
         window: 60.0,
@@ -60,6 +63,7 @@ fn parse() -> Args {
         let mut val = |name: &str| it.next().unwrap_or_else(|| usage(&format!("{name} needs a value")));
         match k.as_str() {
             "--ndi" => a.ndi.push(val("--ndi")),
+            "--stream" => a.streams.push(val("--stream")),
             "--ndi-auto" => {
                 a.ndi_auto = Some(match it.peek() {
                     Some(v) if !v.starts_with("--") => it.next().unwrap(),
@@ -117,6 +121,7 @@ fn main() {
             }
         }
     }
+    sources.extend(a.streams.iter().cloned().map(SourceKind::Stream));
     if sources.is_empty() {
         for cam in 1..=a.synthetic.unwrap_or(4).min(8) as u8 {
             sources.push(SourceKind::Synthetic { width: 1920, height: 1080, fps: 30, camera: cam });
@@ -134,6 +139,7 @@ fn main() {
                 SourceKind::Ndi(n) => n.clone(),
                 SourceKind::Synthetic { camera, .. } => format!("synthetic {camera}"),
                 SourceKind::Device { name, .. } => name.clone(),
+                SourceKind::Stream(url) => stream::redact(url),
             },
             source: s,
         })

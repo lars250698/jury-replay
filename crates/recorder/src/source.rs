@@ -184,6 +184,47 @@ impl Source for DeviceSource {
     }
 }
 
+/// A network stream (RTSP, SRT, RTMP). Connects and reconnects on its own
+/// thread; until pictures arrive the status says why not.
+pub struct StreamSource {
+    stream: stream::Stream,
+    format: String,
+    fps: f64,
+}
+
+impl StreamSource {
+    pub fn new(url: &str) -> Self {
+        StreamSource { stream: stream::Stream::open(url), format: String::new(), fps: 0.0 }
+    }
+}
+
+impl Source for StreamSource {
+    fn capture(&mut self, timeout: Duration, sink: &mut dyn FnMut(RawFrame<'_>)) -> CaptureStatus {
+        match self.stream.next(timeout) {
+            stream::Next::Frame(f) => {
+                if self.format.is_empty() {
+                    let info = self.stream.info();
+                    (self.format, self.fps) = (info.format, info.fps);
+                }
+                let frame = UyvyFrame { width: f.width, height: f.height, stride: f.width * 2, data: &f.data };
+                sink(RawFrame { frame, fps: self.fps, sender_ts: None, format: &self.format });
+                self.stream.recycle(f);
+                CaptureStatus::Frame
+            }
+            stream::Next::Timeout => CaptureStatus::Timeout,
+            stream::Next::Status(why) => {
+                // The next connection may carry a different stream.
+                self.format.clear();
+                CaptureStatus::Status(why)
+            }
+        }
+    }
+
+    fn dropped(&self) -> u64 {
+        self.stream.dropped()
+    }
+}
+
 /// Generated test scene, paced to its frame rate.
 pub struct SyntheticSource {
     scene: Scene,

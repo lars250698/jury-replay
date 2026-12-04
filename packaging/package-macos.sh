@@ -6,7 +6,9 @@
 # Needs: cargo-packager (cargo install cargo-packager --locked), cargo-about
 # for the third-party notices (cargo install cargo-about --locked --features
 # cli), Homebrew's
-# jpeg-turbo (linked statically, see .cargo/config.toml) and the NDI 6 SDK
+# jpeg-turbo (linked statically, see .cargo/config.toml), cmake (for
+# packaging/build-ffmpeg.sh, which builds the FFmpeg the app links statically
+# into target/ffmpeg the first time) and the NDI 6 SDK
 # (https://ndi.video/for-developers/ndi-sdk/), whose library goes into the
 # app; NDI_SDK_DIR overrides where it is looked for.
 #
@@ -22,8 +24,15 @@ set -eu
 cd "$(dirname "$0")/.."
 
 packaging/third-party-notices.sh
-cargo packager --release -p app -f app
+packaging/build-ffmpeg.sh target/ffmpeg
+PKG_CONFIG_PATH="$PWD/target/ffmpeg/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
+    cargo packager --release -p app -f app
 app="target/packages/Jury Replay.app"
+# FFmpeg must be inside the program, not a library from this computer.
+if otool -L "$app/Contents/MacOS/jury-replay" | grep -E 'libav|libsw|libsrt|mbed|/opt/homebrew|/usr/local'; then
+    echo "the app links libraries from this computer (above); see packaging/README.md, FFmpeg" >&2
+    exit 1
+fi
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(uname -m)
 

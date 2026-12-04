@@ -1,0 +1,14 @@
+[package]
+name = "onvif"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Finds IP cameras on the network (ONVIF WS-Discovery) and asks them for their RTSP address"
+
+[dependencies]
+base64 = "0.22"
+if-addrs = "0.15"
+md5 = "0.8"
+sha1_smol = "1"
+socket2 = "0.6"

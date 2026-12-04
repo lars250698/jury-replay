@@ -1,0 +1,20 @@
+FFmpeg, SRT and TLS (receiving RTSP, SRT and RTMP streams)
+https://ffmpeg.org · https://github.com/Haivision/srt
+
+Jury Replay contains the FFmpeg libraries libavformat, libavcodec,
+libavutil and libswscale, linked statically, under the GNU Lesser General
+Public License version 3 (LGPLv3, text below; it refers to the GNU GPL
+version 3, also below). FFmpeg is a trademark of Fabrice Bellard.
+
+- macOS: FFmpeg 9.1, built with SRT 1.5.7 (Mozilla Public License 2.0)
+  and mbedTLS 3.6.8 (Apache License 2.0) by packaging/build-ffmpeg.sh in
+  Jury Replay's source code, which lists the source archives and the exact
+  configuration.
+- Windows: FFmpeg, SRT and OpenSSL (Apache License 2.0) as built by vcpkg
+  (https://vcpkg.io) with the configuration in .github/workflows/ci.yml in
+  Jury Replay's source code.
+
+The source code of these libraries is available from ffmpeg.org,
+github.com/Haivision/srt, github.com/Mbed-TLS/mbedtls and openssl.org.
+Jury Replay's own source code is at github.com/lars250698/jury-replay, so
+you can rebuild it with a modified FFmpeg, as the LGPL allows.

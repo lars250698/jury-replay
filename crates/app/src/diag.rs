@@ -289,6 +289,7 @@ impl SourceName for recorder::Input {
             recorder::SourceKind::Ndi(n) => format!("NDI {n}"),
             recorder::SourceKind::Synthetic { .. } => "test camera".into(),
             recorder::SourceKind::Device { name, .. } => format!("camera {name}"),
+            recorder::SourceKind::Stream(url) => format!("stream {}", stream::redact(url)),
         }
     }
 }

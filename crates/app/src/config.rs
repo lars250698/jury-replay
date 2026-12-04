@@ -22,6 +22,12 @@ pub fn device_id(source: &str) -> Option<&str> {
     source.strip_prefix(DEVICE_PREFIX)
 }
 
+/// Does this `source` value name an NDI source? (Not a test camera, a
+/// capture device or a network stream address like "srt://…".)
+pub fn is_ndi(source: &str) -> bool {
+    !source.is_empty() && source != SYNTHETIC && device_id(source).is_none() && !stream::is_stream_url(source)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -350,6 +356,11 @@ mod tests {
         assert_eq!(back.inputs[1].device_name, "HP Webcam");
         assert_eq!(back.inputs[2].device_name, "");
         assert_eq!(device_id("HOST (Side)"), None);
+        assert!(is_ndi("HOST (Side)"));
+        assert!(!is_ndi("device:0x1422"));
+        assert!(!is_ndi("srt://vmix:9000"));
+        assert!(!is_ndi(SYNTHETIC));
+        assert!(!is_ndi(""));
         assert!(!toml::to_string(&back).unwrap().contains("device_name = \"\""), "empty names aren't written");
     }
 }

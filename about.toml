@@ -19,6 +19,8 @@ accepted = [
     "Ubuntu-font-1.0",
     "MPL-2.0",
     "CDLA-Permissive-2.0",
+    # ffmpeg-next and ffmpeg-sys-next (the Rust side of FFmpeg).
+    "WTFPL",
 ]
 targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
 # Only what ends up in the program: no test or build tools.
