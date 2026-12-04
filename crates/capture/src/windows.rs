@@ -180,30 +180,38 @@ fn setup(id: &str) -> Result<(IMFSourceReader, Mode), Error> {
                 Err(e) => return Err(map_err(&e)),
             }
         }
-        let modes: Vec<Mode> = natives.iter().map(|(_, m)| *m).collect();
-        let (native, mode) = natives.into_iter().nth(choose_mode(&modes).ok_or(Error::NoUsableMode)?).ok_or(Error::NoUsableMode)?;
-        // Run the device in that mode…
-        reader.SetCurrentMediaType(STREAM, None, &native).map_err(|e| map_err(&e))?;
-        // …and, unless it already sends a format we take, have the reader
-        // convert to one.
-        let sub = native.GetGUID(&MF_MT_SUBTYPE).map_err(|e| map_err(&e))?;
-        if pixel_format(&sub).is_none() {
-            let mut converted = false;
-            for want in [MFVideoFormat_YUY2, MFVideoFormat_NV12] {
-                let t = MFCreateMediaType().map_err(|e| map_err(&e))?;
-                t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| map_err(&e))?;
-                t.SetGUID(&MF_MT_SUBTYPE, &want).map_err(|e| map_err(&e))?;
-                if reader.SetCurrentMediaType(STREAM, None, &t).is_ok() {
-                    converted = true;
-                    break;
-                }
-            }
-            if !converted {
-                return Err(Error::NoUsableMode);
+        // The best mode first; if the device or the reader can't do it (no
+        // decoder or converter for that format), the next best.
+        while let Some(i) = choose_mode(&natives.iter().map(|(_, m)| *m).collect::<Vec<_>>()) {
+            let (native, mode) = natives.swap_remove(i);
+            if use_mode(&reader, &native) {
+                reader.SetStreamSelection(STREAM, true).map_err(|e| map_err(&e))?;
+                return Ok((reader, mode));
             }
         }
-        reader.SetStreamSelection(STREAM, true).map_err(|e| map_err(&e))?;
-        Ok((reader, mode))
+        Err(Error::NoUsableMode)
+    }
+}
+
+/// Runs the device in `native` and, unless it already sends a format we
+/// take, has the reader convert to one. False if either fails.
+fn use_mode(reader: &IMFSourceReader, native: &IMFMediaType) -> bool {
+    // SAFETY: media type calls on a valid reader and types.
+    unsafe {
+        if reader.SetCurrentMediaType(STREAM, None, native).is_err() {
+            return false;
+        }
+        match native.GetGUID(&MF_MT_SUBTYPE) {
+            Ok(sub) if pixel_format(&sub).is_some() => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+        [MFVideoFormat_YUY2, MFVideoFormat_NV12].iter().any(|want| {
+            let Ok(t) = MFCreateMediaType() else { return false };
+            t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).is_ok()
+                && t.SetGUID(&MF_MT_SUBTYPE, want).is_ok()
+                && reader.SetCurrentMediaType(STREAM, None, &t).is_ok()
+        })
     }
 }
 

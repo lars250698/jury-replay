@@ -160,9 +160,10 @@ notices (below) is what the LGPL asks for static linking.
 - **macOS:** `packaging/build-ffmpeg.sh` downloads FFmpeg, SRT and mbedTLS
   (versions and SHA-256 checksums in the script), builds them into
   `target/ffmpeg` and skips that when the build is already there. mbedTLS
-  makes FFmpeg LGPL version 3. CI caches the result per script version.
-  `package-macos.sh` runs it and checks that the app links no FFmpeg from
-  the computer.
+  makes FFmpeg LGPL version 3. Video decoders: H.264, HEVC, MJPEG, MPEG-2
+  and MPEG-4 Part 2 (older IP cameras); Windows has all of FFmpeg's own.
+  CI caches the result per script version. `package-macos.sh` runs it and
+  checks that the app links no FFmpeg from the computer.
 - **Windows:** `packaging/vcpkg-ffmpeg.ps1` builds FFmpeg and SRT (with
   OpenSSL) with vcpkg as static libraries (`x64-windows-static-md`). CI caches
   vcpkg's built packages (`.github/actions/windows-ffmpeg`): a build takes
@@ -172,6 +173,11 @@ notices (below) is what the LGPL asks for static linking.
   installers are built with it. Without it the app links the FFmpeg that
   pkg-config finds as a library, which is fine for development (Homebrew's
   `ffmpeg`; it has no SRT).
+- Rust copies the static libraries into the build of `ffmpeg-sys-next` and
+  doesn't notice when they change. `build-ffmpeg.sh` therefore cleans that
+  crate after building, and CI's Rust cache key includes the FFmpeg build.
+  After rebuilding FFmpeg any other way: `cargo clean -p ffmpeg-sys-next`
+  (and with `--release`).
 
 To update FFmpeg, SRT or mbedTLS, change the version and checksum in
 `build-ffmpeg.sh` (and the versions in `packaging/licences/ffmpeg.txt`);

@@ -56,9 +56,6 @@ jobs:
         run: |
           brew install jpeg-turbo pkgconf ffmpeg
           echo "ffmpeg=$(brew list --versions ffmpeg | awk '{print $2}')" >> "$GITHUB_OUTPUT"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ${{ steps.brew.outputs.ffmpeg && format('ffmpeg-{0}', steps.brew.outputs.ffmpeg) || '' }}
       # libjpeg-turbo is built from source on Windows (CMake is preinstalled).
       - name: Build tools (Windows)
         if: runner.os == 'Windows'
@@ -66,11 +63,17 @@ jobs:
           choco install nasm --no-progress -y
           echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
       # FFmpeg for network streams, linked statically (packaging/README.md,
-      # "FFmpeg"). vcpkg's built packages are cached between runs.
+      # "FFmpeg"). vcpkg's built packages are cached between runs. Before the
+      # Rust cache: its key includes FFmpeg's (Rust copies the static
+      # libraries into ffmpeg-sys-next's build, which would keep an old one).
       - name: FFmpeg (Windows)
+        id: ffmpeg
         if: runner.os == 'Windows'
         timeout-minutes: 90
         uses: ./.github/actions/windows-ffmpeg
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ steps.brew.outputs.ffmpeg && format('ffmpeg-{0}', steps.brew.outputs.ffmpeg) || steps.ffmpeg.outputs.key }}
       - name: Clippy
         run: cargo clippy --workspace --all-targets --release ${{ runner.os == 'Windows' && '--features app/bundled-ffmpeg' || '' }} -- -D warnings
       # NDI isn't installed on the runners; the NDI loopback test skips itself.
@@ -93,13 +96,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Install cargo-packager
-        run: cargo install cargo-packager --locked
-      # For the third-party notices in the installers.
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
-        with:
-          tool: cargo-about
       # The installers carry the NDI library (packaging/README.md). Always the
       # latest NDI 6 SDK, as NDI's licence asks.
       - name: NDI SDK (macOS)
@@ -134,9 +130,22 @@ jobs:
       # FFmpeg for network streams, linked statically (packaging/README.md,
       # "FFmpeg"). vcpkg's built packages are cached between runs.
       - name: FFmpeg (Windows)
+        id: ffmpeg
         if: runner.os == 'Windows'
         timeout-minutes: 90
         uses: ./.github/actions/windows-ffmpeg
+      # After FFmpeg, whose version is part of the key: Rust copies the static
+      # libraries into ffmpeg-sys-next's build, so a cached build would put
+      # the previous FFmpeg into the installers.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ runner.os == 'macOS' && format('ffmpeg-{0}', hashFiles('packaging/build-ffmpeg.sh')) || steps.ffmpeg.outputs.key }}
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked
+      # For the third-party notices in the installers.
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-about
       # UPDATE_SIGNING_KEY signs the update files (packaging/README.md,
       # "Updates"). Only these steps see it; without it there are no updates.
       - name: Package (macOS)

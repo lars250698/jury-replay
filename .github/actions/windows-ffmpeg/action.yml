@@ -18,6 +18,13 @@ description: >-
 # GitHub shares caches from main with every branch; a pull request's cache
 # only with that pull request. So after an update, the first run on main
 # builds once for everybody.
+outputs:
+  key:
+    description: >-
+      Changes whenever FFmpeg was built differently. Part of the Rust cache
+      key: Rust copies the static libraries into ffmpeg-sys-next's build, and
+      a cached one would otherwise keep the previous FFmpeg.
+    value: ${{ steps.key.outputs.key }}
 runs:
   using: composite
   steps:

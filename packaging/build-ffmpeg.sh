@@ -26,7 +26,7 @@ SRT_SHA=017cd1e437ef2073a4dd10ddf7b55e86bc3d6ebac0393d13bd22f6a57055d32b
 MBEDTLS=3.6.8
 MBEDTLS_SHA=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
 # Change when the configuration below changes, to force a rebuild.
-RECIPE="ffmpeg-$FFMPEG srt-$SRT mbedtls-$MBEDTLS r2"
+RECIPE="ffmpeg-$FFMPEG srt-$SRT mbedtls-$MBEDTLS r3"
 
 prefix=${1:-target/ffmpeg}
 mkdir -p "$prefix"
@@ -84,8 +84,8 @@ echo "== FFmpeg $FFMPEG"
         --enable-libsrt --enable-mbedtls \
         --enable-protocol=tcp,udp,rtp,libsrt,rtmp,rtmps,tls \
         --enable-demuxer=rtsp,sdp,rtp,flv,live_flv,mpegts,h264,hevc \
-        --enable-decoder=h264,hevc,mjpeg,mpeg2video \
-        --enable-parser=h264,hevc,mjpeg,mpegvideo \
+        --enable-decoder=h264,hevc,mjpeg,mpeg2video,mpeg4 \
+        --enable-parser=h264,hevc,mjpeg,mpegvideo,mpeg4video \
         --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb >"$work/configure.log" ||
         { tail -30 "$work/configure.log" ffbuild/config.log >&2; exit 1; }
     make -j "$jobs" >/dev/null
@@ -95,4 +95,9 @@ for p in srt libavformat; do
     grep -q "^Libs.private" "$prefix/lib/pkgconfig/$p.pc" || { echo "no $p.pc" >&2; exit 1; }
 done
 echo "$RECIPE" >"$prefix/recipe.txt"
+# Rust copies static libraries into the crate that links them, and cargo
+# doesn't notice when they change: without this, builds would go on using
+# the previous FFmpeg until ffmpeg-sys-next happened to rebuild.
+cargo clean -q -p ffmpeg-sys-next
+cargo clean -q --release -p ffmpeg-sys-next
 echo "built $RECIPE into $prefix"
