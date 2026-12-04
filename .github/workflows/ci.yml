@@ -41,12 +41,20 @@ jobs:
         with:
           toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Homebrew's FFmpeg (linked as a library) is enough for the checks; the
-      # installers link their own (package job).
+      # installers link their own (package job). Its version is part of the
+      # Rust cache key: a cached ffmpeg-sys-next build keeps the library path
+      # it found (Cellar/ffmpeg/<version>/lib) and doesn't look again, so a
+      # runner image with another FFmpeg version failed to link the tests.
       - name: Build tools (macOS)
+        id: brew
         if: runner.os == 'macOS'
-        run: brew install jpeg-turbo pkgconf ffmpeg
+        run: |
+          brew install jpeg-turbo pkgconf ffmpeg
+          echo "ffmpeg=$(brew list --versions ffmpeg | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ steps.brew.outputs.ffmpeg && format('ffmpeg-{0}', steps.brew.outputs.ffmpeg) || '' }}
       # libjpeg-turbo is built from source on Windows (CMake is preinstalled).
       - name: Build tools (Windows)
         if: runner.os == 'Windows'
