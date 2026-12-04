@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use buffer::{Ring, clock};
+use buffer::{FrameMeta, Ring, clock};
 use codec::YuvImage;
 use parking_lot::Mutex;
 use recorder::LiveFrame;
@@ -33,6 +33,24 @@ use worker::{Direction, Shared, Work};
 /// Inputs whose oldest frames are this close together count as having
 /// started together (see [`Engine::bounds`]).
 const OLDEST_SPREAD_US: i64 = 1_000_000;
+
+/// A camera's stored frame stands for the moments up to this long after it
+/// (or two of its own frame intervals, for slow sources). Further on, the
+/// camera had no signal at that moment: its tile shows nothing then instead
+/// of a frozen picture, and it no longer defines the oldest moment or what
+/// "one frame" is.
+const STALE_AFTER_US: i64 = 1_000_000;
+
+/// How far after its frame a ring still has a picture for (see [`STALE_AFTER_US`]).
+fn stale_gap_us(ring: &Ring) -> i64 {
+    ring.frame_interval_us().map_or(STALE_AFTER_US, |i| STALE_AFTER_US.max(2 * i))
+}
+
+/// The ring's frame for moment `pos`, unless the camera had stopped sending by then.
+fn frame_near(ring: &Ring, pos: i64) -> Option<FrameMeta> {
+    let m = ring.meta_at(pos)?;
+    (pos - m.pts_us <= stale_gap_us(ring)).then_some(m)
+}
 
 /// The live slot of one input (see [`recorder::Input::live`]).
 pub type LiveSlot = Arc<Mutex<Option<Arc<LiveFrame>>>>;
@@ -236,7 +254,19 @@ impl Engine {
         // has footage) at about the same time can show a frame. Inputs whose
         // footage begins much later (connected later) don't hold the others back.
         // A delayed camera can show a moment only `delay` after its oldest frame.
-        let oldest: Vec<i64> = self.tiles.iter().filter_map(|t| t.input.ring.oldest().map(|m| m.pts_us + t.delay_us)).collect();
+        // Inputs that stopped sending don't count while others still send:
+        // their old footage would hold the oldest moment back for good.
+        let current = |t: &Tile| {
+            let latest = t.input.ring.newest().map(|m| m.pts_us).max(t.input.live.lock().as_ref().map(|f| f.pts_us));
+            latest.zip(b.newest).is_some_and(|(l, n)| n - l <= stale_gap_us(&t.input.ring))
+        };
+        let any_current = self.tiles.iter().any(|t| !t.input.ring.is_empty() && current(t));
+        let oldest: Vec<i64> = self
+            .tiles
+            .iter()
+            .filter(|t| !any_current || current(t))
+            .filter_map(|t| t.input.ring.oldest().map(|m| m.pts_us + t.delay_us))
+            .collect();
         if let Some(&first) = oldest.iter().min() {
             b.oldest = oldest.iter().copied().filter(|&o| o - first <= OLDEST_SPREAD_US).max();
         }
@@ -278,30 +308,34 @@ impl Engine {
             Action::Seek(pts) => ph.seek(now, pts, b),
             Action::Step(n) => {
                 let here = ph.position(now).unwrap_or(live_pts);
-                // Step through the reference camera's own frames (in its time).
-                if let Some((r, d)) = self.reference_ring()
-                    && let Some(m) = r.step_from(here - d, n)
-                {
-                    self.playhead.seek(now, m.pts_us + d, b);
-                } else {
-                    self.playhead.seek(now, here, b);
-                }
+                // Step through the reference camera's own frames (in its time),
+                // never against the direction asked for (a clamp at the end of
+                // its footage could otherwise jump back).
+                let to = self
+                    .reference_ring(here)
+                    .and_then(|(r, d)| r.step_from(here - d, n).map(|m| m.pts_us + d))
+                    .filter(|&to| if n > 0 { to >= here } else { to <= here })
+                    .unwrap_or(here);
+                self.playhead.seek(now, to, b);
             }
         }
     }
 
-    /// Ring that defines "one frame" for stepping: the focused camera, else
-    /// the input with the highest frame rate in its buffer.
-    /// The ring frame steps follow, and that camera's delay.
-    fn reference_ring(&self) -> Option<(&Arc<Ring>, i64)> {
+    /// Ring that defines "one frame" for stepping at `here`: the focused
+    /// camera, else the input with the highest frame rate in its buffer.
+    /// Only cameras that have a picture for `here` count (not one that had
+    /// stopped sending by then). The ring frame steps follow, and that
+    /// camera's delay.
+    fn reference_ring(&self, here: i64) -> Option<(&Arc<Ring>, i64)> {
+        let has_frame = |t: &Tile| frame_near(&t.input.ring, here - t.delay_us).is_some();
         if let Some(t) = self.focus.and_then(|f| self.tiles.get(f))
-            && !t.input.ring.is_empty()
+            && has_frame(t)
         {
             return Some((&t.input.ring, t.delay_us));
         }
         self.tiles
             .iter()
-            .filter(|t| t.input.ring.len() >= 2)
+            .filter(|t| t.input.ring.len() >= 2 && has_frame(t))
             .max_by(|a, b| fps_of(&a.input.ring).total_cmp(&fps_of(&b.input.ring)))
             .map(|t| (&t.input.ring, t.delay_us))
     }
@@ -337,15 +371,18 @@ impl Engine {
                     // Drop the old live picture so going live later never
                     // flashes a frame from before the replay.
                     t.shared.live_picture.lock().take();
-                    let Some(m) = t.input.ring.meta_at(pos) else {
-                        // Nothing recorded this early for this input.
+                    let Some(m) = frame_near(&t.input.ring, pos) else {
+                        // Nothing recorded this early for this input, or it
+                        // had no signal at this moment.
                         t.shown = None;
                         continue;
                     };
                     // A shown picture newer than the ring's frame, but not past
                     // the playhead, is the better match: it's the live frame we
-                    // paused on, not yet encoded into the ring.
-                    if t.shown.as_ref().is_some_and(|p| p.pts_us > m.pts_us && p.pts_us <= pos) {
+                    // paused on, not yet encoded into the ring. Unless it is a
+                    // live picture at the wrong size (the camera was enlarged):
+                    // the stored frame just before it is sharper.
+                    if t.shown.as_ref().is_some_and(|p| p.pts_us > m.pts_us && p.pts_us <= pos && (p.seq.is_some() || p.scale == scale)) {
                         continue;
                     }
                     // Live with a delay always moves forward.

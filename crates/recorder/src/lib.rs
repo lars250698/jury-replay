@@ -462,6 +462,9 @@ fn run_capture(source: &mut dyn Source, cx: &CaptureCx) {
     }
 }
 
+/// How often the encoder evicts old footage while no frames arrive.
+const EXPIRE_EVERY: Duration = Duration::from_millis(500);
+
 /// Encoder loop: queue → JPEG → ring. Returns when the capture side is gone.
 fn run_encoder(rx: &ChanRx<Arc<LiveFrame>>, ring: &Ring, stats: &InputStats, cfg: &RecorderConfig) {
     let mut enc = match Encoder::new(cfg.jpeg_quality, cfg.subsampling) {
@@ -476,8 +479,17 @@ fn run_encoder(rx: &ChanRx<Arc<LiveFrame>>, ring: &Ring, stats: &InputStats, cfg
     let mut thinner = Decimator::new(cfg.max_fps);
     let mut last_fill_check = Instant::now();
     let mut space_evictions = ring.stats().evicted_by_space;
-    // Ends when the capture thread exits and drops the sender.
-    for frame in rx {
+    // Ends when the capture thread exits and drops the sender. While no
+    // frames come (signal lost), old footage still leaves the ring on time.
+    loop {
+        let frame = match rx.recv_timeout(EXPIRE_EVERY) {
+            Ok(f) => f,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                ring.expire(clock::now_us());
+                continue;
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        };
         // Thin sources faster than max_fps (arrival jitter is tolerated).
         if !thinner.admit(frame.pts_us) {
             stats.rate_skipped.fetch_add(1, Ordering::Relaxed);

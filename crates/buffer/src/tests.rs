@@ -289,3 +289,23 @@ fn concurrent_readers_never_see_torn_frames() {
     assert!(total > 1000, "readers made too few reads ({total})");
     r.check_invariants();
 }
+
+#[test]
+fn expire_evicts_without_a_new_frame() {
+    let r = Ring::with_capacity(2 * S, 1 << 16);
+    for i in 0..10 {
+        r.push(i * 100_000, 8, 8, None, &payload(i as u64, 100)).unwrap();
+    }
+    assert_eq!(r.frame_interval_us(), Some(100_000));
+    // Nothing older than now − 2 s yet.
+    r.expire(2_500_000);
+    assert_eq!(r.oldest().unwrap().pts_us, 500_000);
+    r.check_invariants();
+    // The source stopped long ago: everything goes, and pushing works again.
+    r.expire(10_000_000);
+    assert!(r.is_empty());
+    assert_eq!(r.frame_interval_us(), None);
+    r.push(10_000_000, 8, 8, None, &payload(99, 100)).unwrap();
+    r.check_invariants();
+    assert_eq!(r.stats().evicted_by_time, 10);
+}
