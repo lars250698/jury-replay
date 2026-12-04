@@ -182,8 +182,10 @@ notices (below) is what the LGPL asks for static linking.
   checks that the app links no FFmpeg from the computer.
 - **Windows:** `packaging/vcpkg-ffmpeg.ps1` builds FFmpeg and SRT (with
   OpenSSL) with vcpkg as static libraries (`x64-windows-static-md`), in the
-  versions that `packaging/vcpkg/vcpkg.json` pins with `builtin-baseline` (a
-  vcpkg commit), whatever vcpkg the runner has. CI caches vcpkg's built
+  versions that `packaging/vcpkg/vcpkg.json` pins: its registry `baseline`
+  is a commit of microsoft/vcpkg, which vcpkg fetches and takes the ports
+  and versions from. The runner's own vcpkg only provides the program, so
+  an older vcpkg on the runner image doesn't matter. CI caches vcpkg's built
   packages (`.github/actions/windows-ffmpeg`): a build takes 20–30 minutes,
   so only the first run after the pinned versions or the runner's compiler
   change builds; later ones restore in about a minute.
@@ -198,8 +200,8 @@ notices (below) is what the LGPL asks for static linking.
   (and with `--release`).
 
 To update FFmpeg, SRT or mbedTLS on macOS, change the version and checksum
-in `build-ffmpeg.sh`; on Windows, set `builtin-baseline` in
-`packaging/vcpkg/vcpkg.json` to a newer vcpkg commit. Update the versions
+in `build-ffmpeg.sh`; on Windows, set the `baseline` in
+`packaging/vcpkg/vcpkg.json` to a newer microsoft/vcpkg commit. Update the versions
 in `packaging/licences/ffmpeg.txt` too. `ffmpeg-next` in `crates/stream`
 must support that FFmpeg version.
 

@@ -15,16 +15,10 @@ if (-not $root -or -not (Test-Path (Join-Path $root 'vcpkg.exe'))) {
 }
 # Static libraries, with the same C runtime (DLL) as Rust programs use.
 $triplet = 'x64-windows-static-md'
-# The versions are pinned in packaging/vcpkg/vcpkg.json (builtin-baseline),
-# whatever vcpkg the computer has. That commit must be in vcpkg's history.
+# The versions are pinned in packaging/vcpkg/vcpkg.json: a commit of
+# microsoft/vcpkg that vcpkg fetches as a git registry. The computer's own
+# vcpkg checkout only provides the vcpkg program; its ports may be older.
 $manifest = Join-Path $PSScriptRoot 'vcpkg'
-$baseline = (Get-Content -Raw (Join-Path $manifest 'vcpkg.json') | ConvertFrom-Json).'builtin-baseline'
-# (--quiet: no error text, which Windows PowerShell would turn into an error.)
-git -C $root rev-parse --quiet --verify "$baseline^{commit}" | Out-Null
-if ($LASTEXITCODE -ne 0) {
-    git -C $root fetch --quiet origin $baseline
-    if ($LASTEXITCODE -ne 0) { throw "vcpkg in $root doesn't have commit $baseline and couldn't fetch it" }
-}
 # Installed where vcpkg installs without a manifest, which is where
 # ffmpeg-sys-next looks (VCPKG_ROOT\installed\<triplet>).
 & (Join-Path $root 'vcpkg.exe') install --triplet $triplet --clean-after-build `

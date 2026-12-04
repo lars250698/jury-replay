@@ -1,5 +1,5 @@
 {
-  "$comment": "FFmpeg for network streams on Windows (packaging/vcpkg-ffmpeg.ps1). The baseline is the vcpkg commit whose versions are used: FFmpeg 9.1, SRT 1.5.7, OpenSSL 3.5.10. Change it to update them (and packaging/licences/ffmpeg.txt).",
+  "$comment": "FFmpeg for network streams on Windows (packaging/vcpkg-ffmpeg.ps1). The baseline is the microsoft/vcpkg commit whose ports and versions are used: FFmpeg 9.1, SRT 1.5.7, OpenSSL 3.5.10. vcpkg fetches it as a git registry, so it doesn't matter how old the computer's own vcpkg checkout is. Change it to update them (and packaging/licences/ffmpeg.txt).",
   "dependencies": [
     {
       "name": "ffmpeg",
@@ -7,5 +7,11 @@
       "features": ["avcodec", "avformat", "swscale", "srt"]
     }
   ],
-  "builtin-baseline": "693ddcaf46f18fa9db0ace1ff4a1b764630fc626"
+  "vcpkg-configuration": {
+    "default-registry": {
+      "kind": "git",
+      "repository": "https://github.com/microsoft/vcpkg",
+      "baseline": "693ddcaf46f18fa9db0ace1ff4a1b764630fc626"
+    }
+  }
 }
