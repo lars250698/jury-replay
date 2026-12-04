@@ -220,8 +220,8 @@ fn german(en: &str) -> Option<&'static str> {
 
         // Settings panel
         "Done" => "Fertig",
-        "Changes are saved when you leave the settings. The jury screen stays usable on the left." => {
-            "Änderungen werden beim Schließen gespeichert. Die Jury-Ansicht links bleibt bedienbar."
+        "Changes are saved when you leave the settings. On the jury screen on the left only the mouse works meanwhile: keys and the jog wheel are off until the settings are closed." => {
+            "Änderungen werden beim Schließen gespeichert. In der Jury-Ansicht links geht solange nur die Maus: Tasten und Jog-Rad sind aus, bis die Einstellungen geschlossen sind."
         }
         "Inputs" => "Eingänge",
         "Buffer" => "Puffer",

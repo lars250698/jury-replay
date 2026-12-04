@@ -160,8 +160,11 @@ der Zeitleiste). Ist eine PIN gesetzt, diese
 eingeben und auf **Öffnen** klicken (oder Enter). Nach einer falschen PIN
 gibt es nur eine kurze Pause, dann geht es weiter.
 
-Die Einstellungen öffnen sich rechts; die Jury-Ansicht links bleibt
-bedienbar. Änderungen werden mit **Fertig** gespeichert.
+Die Einstellungen öffnen sich rechts; die Jury-Ansicht links lässt sich
+weiter mit der Maus bedienen. Tasten und Jog-Rad tun nichts, solange die
+Einstellungen offen sind, und die Wiedergabe kehrt nicht von selbst zu LIVE
+zurück. Darum die Einstellungen schließen, wenn Sie fertig sind.
+Änderungen werden mit **Fertig** gespeichert.
 
 ![Die Einstellungen rechts, die Jury-Ansicht links bleibt bedienbar](images/settings-de.jpg)
 
@@ -192,7 +195,10 @@ Ein Block pro Kameraplatz (1–4):
     IP-Adresse des vMix-Computers und der Port: `srt://vmix-pc:9000`.
   - **RTSP** (IP-Kameras): die Stream-Adresse der Kamera, z. B.
     `rtsp://192.168.1.20/stream1`. Mit Passwort:
-    `rtsp://benutzer:passwort@192.168.1.20/stream1`.
+    `rtsp://benutzer:passwort@192.168.1.20/stream1`. Das Protokoll
+    verbirgt das Passwort, aber die Einstellungsdatei speichert die Adresse
+    im Klartext, wie die Einstellungs-PIN: dafür eine eigene
+    Kamera-Anmeldung nehmen, keine wichtige.
   - **RTMP:** die Adresse auf dem RTMP-Server, zu dem vMix oder die Kamera
     sendet, z. B. `rtmp://server/live/front`.
 

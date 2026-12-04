@@ -7,6 +7,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Event, Key, RichText};
@@ -114,6 +115,11 @@ pub struct Setup {
     /// Per slot: the stream address being typed, while "Network stream" is
     /// chosen (the source only takes it once it is a valid address).
     stream_text: Vec<Option<String>>,
+    /// The background searches (NDI, IP cameras, capture devices) run only
+    /// while this is set: while the settings are open.
+    searching: Arc<AtomicBool>,
+    /// Per search: whether its thread is running.
+    search_running: [Arc<AtomicBool>; 3],
 }
 
 impl Setup {
@@ -133,6 +139,8 @@ impl Setup {
             stream_text: Vec::new(),
             ip_cameras: None,
             logins: Vec::new(),
+            searching: Arc::default(),
+            search_running: Default::default(),
         }
     }
 
@@ -144,17 +152,17 @@ impl Setup {
         self.capture = None;
         self.note = None;
         self.confirm_close = false;
-        if self.sources.is_none()
-            && let Some(ndi) = ndi
-        {
-            self.sources = Some(watch_sources(ndi.clone()));
+        // The lists keep what they last found while the settings were closed.
+        self.searching.store(true, Ordering::Relaxed);
+        let [ndi_running, ip_running, dev_running] = &self.search_running;
+        if let Some(ndi) = ndi {
+            let list = self.sources.get_or_insert_with(Arc::default).clone();
+            watch_sources(ndi.clone(), list, &self.searching, ndi_running);
         }
-        if self.ip_cameras.is_none() {
-            self.ip_cameras = Some(watch_ip_cameras());
-        }
-        if self.devices.is_none() {
-            self.devices = Some(watch_devices());
-        }
+        let list = self.ip_cameras.get_or_insert_with(Arc::default).clone();
+        watch_ip_cameras(list, &self.searching, ip_running);
+        let list = self.devices.get_or_insert_with(|| Arc::new(Mutex::new(capture::devices()))).clone();
+        watch_devices(list, &self.searching, dev_running);
     }
 
     /// The Settings button was pressed. Returns true to open now; with a
@@ -209,7 +217,7 @@ impl Setup {
                         }
                     });
                 });
-                ui.label(RichText::new(tr("Changes are saved when you leave the settings. The jury screen stays usable on the left.")).weak());
+                ui.label(RichText::new(tr("Changes are saved when you leave the settings. On the jury screen on the left only the mouse works meanwhile: keys and the jog wheel are off until the settings are closed.")).weak());
                 if let Some(n) = cx.notice {
                     ui.colored_label(WARN, n);
                 }
@@ -296,6 +304,7 @@ impl Setup {
         if matches!(req, Request::Close { .. }) {
             self.open = false;
             self.capture = None;
+            self.searching.store(false, Ordering::Relaxed);
         }
         req
     }
@@ -945,23 +954,50 @@ fn open_folder(dir: &Path) {
     }
 }
 
-/// Keeps a list of NDI source names up to date in the background.
-fn watch_sources(ndi: ndi::Ndi) -> Arc<Mutex<Vec<String>>> {
-    let list = Arc::new(Mutex::new(Vec::new()));
-    let out = list.clone();
-    std::thread::Builder::new()
-        .name("ndi-sources".into())
-        .spawn(move || {
-            let Ok(finder) = ndi::Finder::new(&ndi) else { return };
-            loop {
-                let mut names: Vec<String> = finder.sources().into_iter().map(|s| s.name).collect();
-                names.sort();
-                *out.lock() = names;
-                finder.wait(1000);
+/// Runs a background search on its own thread while `wanted` is set.
+/// `body` searches as long as `go()` says so, then returns; the thread then
+/// ends. Starting it again while its thread still runs starts no second one.
+fn spawn_search(name: &str, wanted: &Arc<AtomicBool>, running: &Arc<AtomicBool>, body: impl Fn(&dyn Fn() -> bool) + Send + 'static) {
+    if running.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let (wanted, alive) = (wanted.clone(), running.clone());
+    let spawned = std::thread::Builder::new().name(name.into()).spawn(move || {
+        let go = || wanted.load(Ordering::Relaxed);
+        loop {
+            body(&go);
+            alive.store(false, Ordering::Release);
+            // Reopened just now: carry on, unless a new thread took over.
+            if !(go() && !alive.swap(true, Ordering::AcqRel)) {
+                return;
             }
-        })
-        .expect("spawn NDI source watcher");
-    list
+        }
+    });
+    if let Err(e) = spawned {
+        running.store(false, Ordering::Release);
+        crate::log::warn(format!("couldn't start the {name} search: {e}"));
+    }
+}
+
+/// Waits `d`, or less once `go()` turns false.
+fn pause(go: &dyn Fn() -> bool, d: Duration) {
+    let until = Instant::now() + d;
+    while go() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100).min(until - Instant::now()));
+    }
+}
+
+/// Keeps a list of NDI source names up to date in the background.
+fn watch_sources(ndi: ndi::Ndi, out: Arc<Mutex<Vec<String>>>, wanted: &Arc<AtomicBool>, running: &Arc<AtomicBool>) {
+    spawn_search("ndi-sources", wanted, running, move |go| {
+        let Ok(finder) = ndi::Finder::new(&ndi) else { return };
+        while go() {
+            let mut names: Vec<String> = finder.sources().into_iter().map(|s| s.name).collect();
+            names.sort();
+            *out.lock() = names;
+            finder.wait(1000);
+        }
+    });
 }
 
 /// Keeps the list of capture devices on this computer up to date in the
@@ -980,35 +1016,25 @@ struct Login {
 }
 
 /// Looks for ONVIF cameras every 10 s (each search takes 2 s).
-fn watch_ip_cameras() -> Arc<Mutex<Vec<onvif::Camera>>> {
-    let list = Arc::new(Mutex::new(Vec::new()));
-    let out = list.clone();
-    std::thread::Builder::new()
-        .name("ip-cameras".into())
-        .spawn(move || {
-            loop {
-                let found = onvif::discover(Duration::from_secs(2));
-                *out.lock() = found;
-                std::thread::sleep(Duration::from_secs(8));
-            }
-        })
-        .expect("spawn IP camera watcher");
-    list
+fn watch_ip_cameras(out: Arc<Mutex<Vec<onvif::Camera>>>, wanted: &Arc<AtomicBool>, running: &Arc<AtomicBool>) {
+    spawn_search("ip-cameras", wanted, running, move |go| {
+        while go() {
+            let found = onvif::discover(Duration::from_secs(2));
+            *out.lock() = found;
+            pause(go, Duration::from_secs(8));
+        }
+    });
 }
 
-fn watch_devices() -> Arc<Mutex<Vec<capture::DeviceInfo>>> {
-    let list = Arc::new(Mutex::new(capture::devices()));
-    let out = list.clone();
-    std::thread::Builder::new()
-        .name("capture-devices".into())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(Duration::from_secs(2));
-                *out.lock() = capture::devices();
-            }
-        })
-        .expect("spawn capture device watcher");
-    list
+/// Keeps the list of capture devices on this computer up to date (it
+/// changes when one is plugged in or out).
+fn watch_devices(out: Arc<Mutex<Vec<capture::DeviceInfo>>>, wanted: &Arc<AtomicBool>, running: &Arc<AtomicBool>) {
+    spawn_search("capture-devices", wanted, running, move |go| {
+        while go() {
+            *out.lock() = capture::devices();
+            pause(go, Duration::from_secs(2));
+        }
+    });
 }
 
 /// Returns Some(true) when the PIN was right, Some(false) when the prompt
@@ -1113,6 +1139,59 @@ fn seconds_value(v: &mut f64, range: std::ops::RangeInclusive<f64>, speed: f64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The searches stop while the settings are closed, start again when they
+    /// open, and never run twice.
+    #[test]
+    fn searches_run_only_while_the_settings_are_open() {
+        use std::sync::atomic::AtomicUsize;
+        let (wanted, running) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let rounds = Arc::new(AtomicUsize::new(0));
+        let (alive, most_alive) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let start = || {
+            let (rounds, alive, most_alive) = (rounds.clone(), alive.clone(), most_alive.clone());
+            spawn_search("test", &wanted, &running, move |go| {
+                let n = alive.fetch_add(1, Ordering::SeqCst) + 1;
+                most_alive.fetch_max(n, Ordering::SeqCst);
+                while go() {
+                    rounds.fetch_add(1, Ordering::SeqCst);
+                    pause(go, Duration::from_millis(20));
+                }
+                alive.fetch_sub(1, Ordering::SeqCst);
+            });
+        };
+        let wait = |what: &dyn Fn() -> bool| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !what() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        start();
+        start(); // opened twice: still one thread
+        wait(&|| rounds.load(Ordering::SeqCst) >= 3);
+        // Closed: the thread ends and nothing more is done.
+        wanted.store(false, Ordering::SeqCst);
+        wait(&|| !running.load(Ordering::SeqCst));
+        assert!(!running.load(Ordering::SeqCst), "the search thread ended");
+        let after_close = rounds.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(rounds.load(Ordering::SeqCst), after_close, "no work while closed");
+        // Opened again: searching again.
+        wanted.store(true, Ordering::SeqCst);
+        start();
+        wait(&|| rounds.load(Ordering::SeqCst) >= after_close + 3);
+        assert!(rounds.load(Ordering::SeqCst) >= after_close + 3);
+        // Closing and opening quickly in a row still leaves one thread.
+        for _ in 0..20 {
+            wanted.store(false, Ordering::SeqCst);
+            wanted.store(true, Ordering::SeqCst);
+            start();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        wanted.store(false, Ordering::SeqCst);
+        wait(&|| !running.load(Ordering::SeqCst));
+        assert_eq!(most_alive.load(Ordering::SeqCst), 1, "never two at once");
+    }
 
     #[test]
     fn wrong_pin_pauses_briefly_and_never_locks_out() {

@@ -46,13 +46,48 @@ pub fn listener_port(url: &str) -> Option<u16> {
     hostport.trim_end_matches('/').rsplit_once(':')?.1.parse().ok().filter(|&p| p > 0)
 }
 
-/// The address without user name and password, for the log and the screen.
+/// The address without user name, password or passphrase, for the log and
+/// the screen.
 pub fn redact(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else { return url.to_owned() };
-    let host_end = rest.find(['/', '?']).unwrap_or(rest.len());
-    match rest[..host_end].rfind('@') {
-        Some(at) => format!("{scheme}://***@{}", &rest[at + 1..]),
-        None => url.to_owned(),
+    // The user name and password end at an `@`; a password may contain `/`
+    // or `?`, an `@` in the query (`?u=a@b`) is not one.
+    let at = rest.match_indices('@').map(|(i, _)| i).rfind(|&i| is_userinfo(&rest[..i]));
+    let (login, tail) = match at {
+        Some(i) => ("***@", &rest[i + 1..]),
+        None => ("", rest),
+    };
+    // Secrets in the query, e.g. an SRT passphrase.
+    let tail = match tail.split_once('?') {
+        Some((path, query)) => {
+            let query: Vec<String> = query
+                .split('&')
+                .map(|kv| match kv.split_once('=') {
+                    Some((k, _)) if SECRET_KEYS.iter().any(|s| k.eq_ignore_ascii_case(s)) => format!("{k}=***"),
+                    _ => kv.to_owned(),
+                })
+                .collect();
+            format!("{path}?{}", query.join("&"))
+        }
+        None => tail.to_owned(),
+    };
+    format!("{scheme}://{login}{tail}")
+}
+
+/// Query parameters whose value is a secret.
+const SECRET_KEYS: [&str; 4] = ["passphrase", "password", "pass", "pwd"];
+
+/// Whether the text before an `@` is a user name and password, not a host
+/// and path: it has no `/` or `?`, or it starts `user:` where what follows
+/// the colon is not a port number.
+fn is_userinfo(s: &str) -> bool {
+    let end = s.find(['/', '?']).unwrap_or(s.len());
+    if end == s.len() {
+        return true;
+    }
+    match s[..end].split_once(':') {
+        Some((_, after)) => !after.bytes().all(|b| b.is_ascii_digit()),
+        None => false,
     }
 }
 
@@ -615,6 +650,21 @@ mod tests {
         assert_eq!(redact("rtsp://cam/stream1?u=a@b"), "rtsp://cam/stream1?u=a@b");
         assert_eq!(redact("srt://10.0.0.5:9000"), "srt://10.0.0.5:9000");
         assert_eq!(redact("rtmp://u:p@server/live/key"), "rtmp://***@server/live/key");
+        // Passwords with / or ? in them.
+        assert_eq!(redact("rtsp://admin:se/cr?et@cam/stream1"), "rtsp://***@cam/stream1");
+        assert_eq!(redact("rtsp://admin:p@ss@cam:554/stream1"), "rtsp://***@cam:554/stream1");
+        // An @ in the query after a port is not a login.
+        assert_eq!(redact("rtsp://cam:554/stream1?u=a@b"), "rtsp://cam:554/stream1?u=a@b");
+        assert_eq!(redact("rtsp://user@cam/s"), "rtsp://***@cam/s");
+        // Secrets in the query.
+        assert_eq!(redact("srt://host:9000?passphrase=secret1234"), "srt://host:9000?passphrase=***");
+        assert_eq!(
+            redact("srt://host:9000?latency=200000&Passphrase=x&mode=caller"),
+            "srt://host:9000?latency=200000&Passphrase=***&mode=caller"
+        );
+        assert_eq!(redact("rtsp://cam/s?user=a&PWD=b"), "rtsp://cam/s?user=a&PWD=***");
+        assert_eq!(redact("rtsp://u:p@cam/s?password=x"), "rtsp://***@cam/s?password=***");
+        assert_eq!(redact("not a url"), "not a url");
     }
 
     #[test]

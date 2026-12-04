@@ -150,8 +150,11 @@ the timeline). If a PIN is set,
 enter it and press **Open** (or Enter). A wrong PIN just means a short
 pause before you can try again.
 
-The settings panel opens on the right; the jury screen stays usable on the
-left. Changes are saved when you press **Done**.
+The settings panel opens on the right; the jury screen on the left can still
+be used with the mouse. Keys and the jog wheel do nothing while the settings
+are open, and replay doesn't go back to live by itself, so close them when
+you're done. Changes are saved when you press
+**Done**.
 
 ![The settings panel on the right, the jury screen still usable on the left](images/settings.jpg)
 
@@ -180,7 +183,10 @@ One block per camera slot (1–4):
     or IP address and that port: `srt://vmix-pc:9000`.
   - **RTSP** (IP cameras): the camera's stream address, e.g.
     `rtsp://192.168.1.20/stream1`. With a password:
-    `rtsp://user:password@192.168.1.20/stream1`.
+    `rtsp://user:password@192.168.1.20/stream1`. The log hides the
+    password, but the settings file stores the address as plain text, like
+    the settings PIN: use a camera login made for this, not an important
+    one.
   - **RTMP:** the address on the RTMP server that vMix or the camera
     streams to, e.g. `rtmp://server/live/front`.
 
