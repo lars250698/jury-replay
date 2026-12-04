@@ -140,8 +140,9 @@ choose the cameras, then press **Done**.
 The display stays on and the computer doesn't sleep while Jury Replay runs.
 
 If Jury Replay ever ends because of an internal error, it starts again by
-itself within a few seconds. The footage recorded before is lost; the
-settings show a note and the log has the details.
+itself within a few seconds. If the screen freezes and stays frozen for
+more than a minute, it is restarted the same way. The footage recorded
+before is lost; the settings show a note and the log has the details.
 
 ### Opening the settings
 

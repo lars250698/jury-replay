@@ -149,7 +149,9 @@ Solange Jury Replay läuft, bleibt der Bildschirm an und der Computer geht
 nicht in den Ruhezustand.
 
 Sollte Jury Replay wegen eines internen Fehlers einmal beendet werden,
-startet es sich innerhalb weniger Sekunden selbst neu. Die Aufnahmen davor
+startet es sich innerhalb weniger Sekunden selbst neu. Bleibt der
+Bildschirm länger als eine Minute stehen, wird es ebenso neu gestartet.
+Die Aufnahmen davor
 sind dann verloren; die Einstellungen zeigen einen Hinweis, Details stehen
 im Protokoll.
 

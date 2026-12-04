@@ -250,6 +250,8 @@ impl ReplayApp {
 
 impl eframe::App for ReplayApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // A pass that doesn't end restarts the app (watchdog.rs).
+        let _frame_guard = watchdog::frame();
         let ctx = ui.ctx().clone();
         self.watch_quit(&ctx);
         if self.setup.pin_step(&ctx, &self.config) {
@@ -558,6 +560,7 @@ fn main() -> eframe::Result {
         std::process::exit(code);
     }
     log::install_panic_hook();
+    watchdog::start_heartbeat();
     let mut opts = match configure() {
         Ok(c) => c,
         Err(e) => {

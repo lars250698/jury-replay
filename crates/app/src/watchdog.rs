@@ -13,8 +13,19 @@
 //! Recording starts from scratch after a restart (the footage was in the
 //! crashed process), but the jury screen is back within seconds instead of
 //! leaving a desktop behind.
+//!
+//! Hangs restart too. The app beats once a second (a counter in a small
+//! file the watcher names); it stops beating when one pass of the screen
+//! code has been running for over a minute, i.e. the screen is frozen. The
+//! watcher ends and restarts an app that hasn't beaten for 10 s. No frames
+//! at all is not a hang: the screen isn't drawn while the window is
+//! minimised or covered. Both sides count passes of their own loops, not
+//! clock time, so a computer that slept doesn't look hung on waking. Not
+//! covered: a graphics driver that blocks after the screen code returned.
 
-use std::process::{Command, ExitStatus};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Set in the child, so it runs the app instead of watching.
@@ -32,6 +43,16 @@ const EXIT_UPDATED: i32 = 3;
 const MAX_CRASHES: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
 const RESTART_DELAY: Duration = Duration::from_secs(1);
+/// Set in the child: the file to beat in.
+const HEARTBEAT: &str = "JURY_REPLAY_HEARTBEAT";
+/// The app beats this often…
+const BEAT_EVERY: Duration = Duration::from_secs(1);
+/// …unless one pass of the screen code has run this many beats.
+const HUNG_AFTER_BEATS: u32 = 60;
+/// The watcher looks this often, and restarts after this many looks
+/// without a beat (10 s).
+const LOOK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 500 });
+const SILENT_LOOKS: u32 = 20;
 
 /// What `main` should do.
 pub enum Role {
@@ -52,37 +73,149 @@ pub fn role() -> Role {
     let mut crashes: Vec<Instant> = Vec::new();
     let mut restarts = 0u32;
     let mut last_exit = String::new();
+    let beat_file = std::env::temp_dir().join(format!("jury-replay-{}.beat", std::process::id()));
     loop {
+        let _ = std::fs::remove_file(&beat_file);
         let mut cmd = Command::new(&exe);
-        cmd.args(&args).env(CHILD, "1");
+        cmd.args(&args).env(CHILD, "1").env(HEARTBEAT, &beat_file);
         if restarts > 0 {
             cmd.env(RESTARTS, restarts.to_string()).env(LAST_EXIT, &last_exit);
         }
-        let status = match cmd.status() {
-            Ok(s) => s,
+        let child = match cmd.spawn() {
+            Ok(c) => c,
             // Can't start a child (unusual): run the app here, unwatched.
             Err(e) => {
                 eprintln!("watchdog: couldn't start the app ({e}); running without restart after a crash");
                 return Role::App;
             }
         };
-        if status.code() == Some(EXIT_UPDATED) {
-            return Role::Exit(start_fresh(&exe, &args));
-        }
-        if !should_restart(&status) {
-            return Role::Exit(status.code().unwrap_or(1));
-        }
+        let why = match watch(child, &beat_file) {
+            Ok(status) => {
+                if status.code() == Some(EXIT_UPDATED) {
+                    let _ = std::fs::remove_file(&beat_file);
+                    return Role::Exit(start_fresh(&exe, &args));
+                }
+                if !should_restart(&status) {
+                    let _ = std::fs::remove_file(&beat_file);
+                    return Role::Exit(status.code().unwrap_or(1));
+                }
+                describe(&status)
+            }
+            Err(hung) => hung,
+        };
         let now = Instant::now();
         crashes.retain(|t| now - *t < CRASH_WINDOW);
         crashes.push(now);
         if crashes.len() >= MAX_CRASHES {
             eprintln!("watchdog: the app ended unexpectedly {MAX_CRASHES} times within a minute; giving up");
-            return Role::Exit(status.code().unwrap_or(1));
+            let _ = std::fs::remove_file(&beat_file);
+            return Role::Exit(1);
         }
         restarts += 1;
-        last_exit = describe(&status);
+        last_exit = why;
         eprintln!("watchdog: the app ended unexpectedly ({last_exit}); starting it again");
         std::thread::sleep(RESTART_DELAY);
+    }
+}
+
+/// Waits for the app to end, or ends it once it stopped beating: `Err`
+/// then says so. Only an app that has beaten at least once can be judged
+/// hung (a heartbeat that can't be written never ends the app).
+fn watch(mut child: Child, beat_file: &Path) -> Result<ExitStatus, String> {
+    let mut beats = Beats::default();
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            return Ok(status);
+        }
+        if beats.look(std::fs::read(beat_file).ok()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("not responding, the screen froze for over {HUNG_AFTER_BEATS} s"));
+        }
+        std::thread::sleep(LOOK_EVERY);
+    }
+}
+
+/// What the watcher has seen of the heartbeat.
+#[derive(Default)]
+struct Beats {
+    last: Option<Vec<u8>>,
+    silent: u32,
+}
+
+impl Beats {
+    /// One look at the heartbeat file's contents; true when the app counts
+    /// as hung.
+    fn look(&mut self, now: Option<Vec<u8>>) -> bool {
+        match now {
+            Some(c) if self.last.as_ref() != Some(&c) => {
+                self.last = Some(c);
+                self.silent = 0;
+            }
+            _ if self.last.is_some() => self.silent += 1,
+            _ => {}
+        }
+        self.silent >= SILENT_LOOKS
+    }
+}
+
+/// The screen code is between `frame()` and the end of the guard it returns.
+static IN_FRAME: AtomicBool = AtomicBool::new(false);
+/// Counts frames, so one long frame tells from many short ones.
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+
+/// Marks one pass of the screen code, until the guard is dropped (also when
+/// it panics).
+pub fn frame() -> FrameGuard {
+    FRAMES.fetch_add(1, Ordering::Relaxed);
+    IN_FRAME.store(true, Ordering::Relaxed);
+    FrameGuard
+}
+
+pub struct FrameGuard;
+
+impl Drop for FrameGuard {
+    fn drop(&mut self) {
+        IN_FRAME.store(false, Ordering::Relaxed);
+    }
+}
+
+/// In the watched app: beats until the screen code hangs.
+pub fn start_heartbeat() {
+    let Some(path) = std::env::var_os(HEARTBEAT).map(PathBuf::from) else { return };
+    let spawned = std::thread::Builder::new().name("heartbeat".into()).spawn(move || {
+        let mut stuck = Stuck::default();
+        let mut n = 0u64;
+        loop {
+            if !stuck.tick(IN_FRAME.load(Ordering::Relaxed), FRAMES.load(Ordering::Relaxed)) {
+                n += 1;
+                let _ = std::fs::write(&path, n.to_string());
+            }
+            std::thread::sleep(BEAT_EVERY);
+        }
+    });
+    if let Err(e) = spawned {
+        eprintln!("watchdog: no heartbeat ({e}); a frozen screen won't restart");
+    }
+}
+
+/// Counts beats spent in one and the same frame.
+#[derive(Default)]
+struct Stuck {
+    frame: u64,
+    beats: u32,
+}
+
+impl Stuck {
+    /// One beat; true while the screen code counts as hung.
+    fn tick(&mut self, in_frame: bool, frame: u64) -> bool {
+        if in_frame && frame == self.frame {
+            self.beats += 1;
+        } else {
+            self.beats = 0;
+        }
+        self.frame = frame;
+        self.beats >= HUNG_AFTER_BEATS
     }
 }
 
@@ -196,6 +329,66 @@ mod tests {
         assert!(!should_restart(&ExitStatus::from_raw(2)), "Ctrl+C");
         assert_eq!(describe(&code(101)), "internal error (panic), exit code 101");
         assert_eq!(describe(&ExitStatus::from_raw(11)), "signal 11");
+    }
+
+    #[test]
+    fn a_frame_running_over_a_minute_stops_the_heartbeat() {
+        let mut s = Stuck::default();
+        // Many short frames, or none (window minimised): never hung.
+        for f in 0..200 {
+            assert!(!s.tick(f % 2 == 0, f));
+        }
+        for _ in 0..200 {
+            assert!(!s.tick(false, 7), "no frames at all is not a hang");
+        }
+        // One frame that doesn't end.
+        let hung: Vec<bool> = (0..62).map(|_| s.tick(true, 8)).collect();
+        assert_eq!(hung.iter().position(|h| *h), Some(HUNG_AFTER_BEATS as usize));
+        // It ends after all: beating again.
+        assert!(!s.tick(false, 8));
+    }
+
+    /// A real process that beats three times and then freezes is ended; one
+    /// that exits by itself is waited for.
+    #[cfg(unix)]
+    #[test]
+    fn the_watcher_ends_a_frozen_app() {
+        let dir = std::env::temp_dir().join(format!("jr-watch-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let beat = dir.join("beat");
+        let freezing = Command::new("sh")
+            .args(["-c", r#"for i in 1 2 3; do echo $i > "$JURY_REPLAY_HEARTBEAT"; sleep 0.2; done; sleep 60"#])
+            .env(HEARTBEAT, &beat)
+            .spawn()
+            .unwrap();
+        let t0 = Instant::now();
+        let r = watch(freezing, &beat);
+        assert!(r.as_ref().is_err_and(|why| why.starts_with("not responding")), "{r:?}");
+        assert!(t0.elapsed() < Duration::from_secs(10), "took {:?}", t0.elapsed());
+        let quitting = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
+        assert!(watch(quitting, &dir.join("none")).unwrap().success());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_watcher_restarts_only_after_beats_stop() {
+        let mut b = Beats::default();
+        // Before the first beat (starting, or no heartbeat file): never.
+        for _ in 0..100 {
+            assert!(!b.look(None));
+        }
+        let mut hung = false;
+        for n in 0..100u32 {
+            hung |= b.look(Some(n.to_string().into_bytes()));
+        }
+        assert!(!hung, "beating");
+        // Silent: the 20th look without a change ends it.
+        let looks: Vec<bool> = (0..SILENT_LOOKS).map(|_| b.look(Some(b"99".to_vec()))).collect();
+        assert_eq!(looks.iter().position(|h| *h), Some(SILENT_LOOKS as usize - 1));
+        // A missing file after beats counts as silence too.
+        let mut b = Beats::default();
+        b.look(Some(b"1".to_vec()));
+        assert!((0..SILENT_LOOKS).any(|_| b.look(None)));
     }
 
     // On Windows these decide alone whether the app restarts.
