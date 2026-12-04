@@ -7,7 +7,7 @@ publish.workspace = true
 description = "Finds IP cameras on the network (ONVIF WS-Discovery) and asks them for their RTSP address"
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 if-addrs = "0.15"
 md5 = "0.8"
 sha1_smol = "1"

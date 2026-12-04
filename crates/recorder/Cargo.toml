@@ -18,13 +18,13 @@ ndi = { path = "../ndi" }
 stream = { path = "../stream" }
 testsrc = { path = "../testsrc" }
 crossbeam-channel = "0.5"
-parking_lot = "0.12"
+parking_lot = "0.13"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",

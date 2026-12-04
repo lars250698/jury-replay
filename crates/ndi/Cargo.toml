@@ -7,5 +7,5 @@ publish.workspace = true
 description = "Minimal NDI 6 bindings: runtime-loaded libndi, source discovery, receive and send"
 
 [dependencies]
-libloading = "0.8"
+libloading = "0.9"
 thiserror.workspace = true
