@@ -111,6 +111,19 @@ cargo clippy --workspace --all-targets --release -- -D warnings
 cargo test --workspace --release
 ```
 
+The UI tests drive the whole app with test cameras, without a window: they
+click and press keys like the jury does and compare screenshots with the
+references in `crates/app/tests/snapshots` (one per OS):
+
+```bash
+cargo test -p app --release --features e2e e2e
+```
+
+After an intended change of the screen, run them with `UPDATE_SNAPSHOTS=1`
+and check the new references before committing. On Windows add
+`bundled-ffmpeg` to the features. CI runs them every night and on pull
+requests with the label `e2e` (see `packaging/README.md`).
+
 ## How it's built
 
 | Crate | What it does |

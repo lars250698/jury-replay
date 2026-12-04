@@ -24,6 +24,8 @@
 
 mod config;
 mod diag;
+#[cfg(all(test, feature = "e2e"))]
+mod e2e;
 mod fonts;
 mod i18n;
 mod jog;

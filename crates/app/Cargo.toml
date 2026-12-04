@@ -45,6 +45,15 @@ winresource = "0.1.34"
 # Links the FFmpeg built for the installers (with SRT) statically, instead of
 # whatever FFmpeg pkg-config finds; see packaging/README.md, "FFmpeg".
 bundled-ffmpeg = ["stream/static"]
+# The UI tests that drive the whole app (src/e2e.rs; needs a GPU or a
+# software renderer): cargo test -p app --features e2e e2e
+e2e = []
+
+[dev-dependencies]
+# Drives the app in tests without a window (src/e2e.rs).
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu", "snapshot"] }
+# Its screenshots, for checks on the pixels.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [package.metadata.packager]
 product-name = "Jury Replay"

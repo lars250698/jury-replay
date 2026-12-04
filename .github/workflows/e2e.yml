@@ -1,0 +1,130 @@
+name: E2E
+
+# The UI tests that drive the whole app (crates/app/src/e2e.rs), on macOS
+# and Windows:
+# - every night on main, when main changed since the last nightly run that
+#   passed;
+# - on a pull request: add the label "e2e" (again, after new pushes). Only
+#   people with write or triage access can add labels, so a pull request
+#   from a fork doesn't run on its own. The result shows as a check;
+# - Actions → E2E → Run workflow, on any branch. With "Write new reference
+#   screenshots" ticked, the comparisons are replaced by new references from
+#   the runners, in the artifact e2e-references-<OS>: check them, put them
+#   into crates/app/tests/snapshots and commit them.
+#
+# When a screenshot comparison fails, the run's artifacts hold the new
+# screenshot and the difference next to each reference.
+on:
+  schedule:
+    - cron: '17 2 * * *' # 02:17 UTC, outside the busy hour marks
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      update_snapshots:
+        description: Write new reference screenshots instead of comparing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A newer run for the same branch or pull request replaces an older one.
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Nightly only: skips the tests when main hasn't changed since the last
+  # scheduled run that passed.
+  changed:
+    name: Anything new?
+    if: github.event_name != 'pull_request' || github.event.label.name == 'e2e'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e.yml/runs?event=schedule&status=success&per_page=1" \
+              -q '.workflow_runs[0].head_sha // ""')
+            if [ "$last" = "$GITHUB_SHA" ]; then
+              echo "main is unchanged since the last nightly run that passed ($last)" >> "$GITHUB_STEP_SUMMARY"
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  e2e:
+    name: E2E (${{ matrix.os }})
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # As in CI's checks: Homebrew's FFmpeg on macOS, the static one on
+      # Windows (vcpkg, cached between runs).
+      - name: Build tools (macOS)
+        id: brew
+        if: runner.os == 'macOS'
+        run: |
+          brew install jpeg-turbo pkgconf ffmpeg
+          echo "ffmpeg=$(brew list --versions ffmpeg | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Build tools (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm --no-progress -y
+          echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      - name: FFmpeg (Windows)
+        id: ffmpeg
+        if: runner.os == 'Windows'
+        timeout-minutes: 90
+        uses: ./.github/actions/windows-ffmpeg
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: e2e-${{ steps.brew.outputs.ffmpeg && format('ffmpeg-{0}', steps.brew.outputs.ffmpeg) || steps.ffmpeg.outputs.key }}
+      - name: UI tests
+        shell: bash
+        env:
+          E2E_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
+          UPDATE_SNAPSHOTS: ${{ inputs.update_snapshots && '1' || '' }}
+        run: |
+          # An empty UPDATE_SNAPSHOTS would still count as set.
+          if [ -z "$UPDATE_SNAPSHOTS" ]; then unset UPDATE_SNAPSHOTS; fi
+          features=e2e
+          if [ "$RUNNER_OS" = Windows ]; then features=e2e,bundled-ffmpeg; fi
+          cargo test --locked --release -p app --features "$features" e2e -- --nocapture
+      # Always: the screens the tests saw, plus new screenshots and their
+      # differences where a comparison failed.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/e2e-screenshots
+            crates/app/tests/snapshots/*.new.png
+            crates/app/tests/snapshots/*.diff.png
+          if-no-files-found: ignore
+      - if: inputs.update_snapshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-references-${{ runner.os }}
+          path: crates/app/tests/snapshots/*-${{ runner.os == 'macOS' && 'macos' || 'windows' }}.png
+          if-no-files-found: error

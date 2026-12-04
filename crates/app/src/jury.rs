@@ -150,6 +150,9 @@ impl JuryScreen {
         let rect = video::fit_16_9(rect.shrink(TILE_GAP));
         let id = ui.scope_id().with(("tile", idx));
         let resp = ui.interact(rect, id, if clickable { Sense::click() } else { Sense::hover() });
+        // Drawn by hand: screen readers (and the UI tests) need its name.
+        let name = format!("{} {}", trf("Camera {}", &[&(idx + 1)]), cam.label);
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, clickable, &name));
         let painter = ui.painter_at(rect.expand(2.0));
         painter.rect_filled(rect, 6.0, Color32::BLACK);
         let picture = v.tiles.get(idx).cloned().flatten();
@@ -292,6 +295,7 @@ fn gear(ui: &mut egui::Ui, size: f32, shown: bool, dot: bool, out: &mut Vec<Jury
     if !shown {
         return;
     }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr("Settings")));
     let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), HOVER_TIME);
     let p = ui.painter();
     p.rect_filled(rect, 8.0, BUTTON.gamma_multiply(hover));
@@ -385,6 +389,7 @@ const LIVE_SNAP_US: i64 = 500_000;
 /// the left edge.
 fn timeline(ui: &mut egui::Ui, v: &View, window: Duration, width: f32, out: &mut Vec<JuryAction>) {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, TIMELINE_H), Sense::click_and_drag());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, tr("Timeline")));
     let painter = ui.painter_at(rect);
     // The track at the top (with room for the taller handle), the times below it.
     let track = Rect::from_min_max(pos2(rect.left() + 8.0, rect.top() + 8.0), pos2(rect.right() - 8.0, rect.top() + 22.0));
@@ -494,6 +499,7 @@ fn buttons(ui: &mut egui::Ui, v: &View, back_step: Duration, slow_rate: f64, key
         for (n, (command, icon, label, accent, on, enabled)) in specs.into_iter().enumerate() {
             let sense = if enabled { Sense::click() } else { Sense::hover() };
             let (rect, resp) = ui.allocate_exact_size(vec2(w, 72.0), sense);
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
             if resp.clicked() {
                 out.push(command.action());
             }
