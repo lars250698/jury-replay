@@ -222,6 +222,57 @@ impl YuvImage {
     }
 }
 
+/// BT.709 video-range coefficients (what the GPU converts back from), as
+/// 16.16 fixed point: Y from R, G, B; Cb and Cr from R, G, B.
+const fn fix(x: f64) -> i32 {
+    (x * 65536.0 + if x < 0.0 { -0.5 } else { 0.5 }) as i32
+}
+const KR: f64 = 0.2126;
+const KB: f64 = 0.0722;
+const KG: f64 = 1.0 - KR - KB;
+const Y_RGB: [i32; 3] = [fix(219.0 / 255.0 * KR), fix(219.0 / 255.0 * KG), fix(219.0 / 255.0 * KB)];
+const CB_RGB: [i32; 3] = [
+    fix(-224.0 / 255.0 * KR / (2.0 * (1.0 - KB))),
+    fix(-224.0 / 255.0 * KG / (2.0 * (1.0 - KB))),
+    fix(224.0 / 255.0 * 0.5),
+];
+const CR_RGB: [i32; 3] = [
+    fix(224.0 / 255.0 * 0.5),
+    fix(-224.0 / 255.0 * KG / (2.0 * (1.0 - KR))),
+    fix(-224.0 / 255.0 * KB / (2.0 * (1.0 - KR))),
+];
+
+/// Converts packed BGRA or BGRX (as NDI delivers senders with an alpha
+/// channel, e.g. OBS) to tightly packed UYVY, BT.709 video range. Alpha is
+/// ignored. Each chroma sample is the average of its two pixels. An odd last
+/// column is dropped, like the other UYVY conversions.
+pub fn bgra_to_uyvy(width: usize, height: usize, stride: usize, data: &[u8], out: &mut Vec<u8>) -> Result<()> {
+    let w = width & !1;
+    if w == 0 || height == 0 {
+        return Err(CodecError::InvalidFrame("zero size"));
+    }
+    if stride < width * 4 || data.len() < stride * (height - 1) + width * 4 {
+        return Err(CodecError::InvalidFrame("BGRA buffer too short"));
+    }
+    out.clear();
+    out.resize(w * 2 * height, 0);
+    let luma = |b: i32, g: i32, r: i32| ((Y_RGB[0] * r + Y_RGB[1] * g + Y_RGB[2] * b + (16 << 16) + (1 << 15)) >> 16) as u8;
+    for row in 0..height {
+        let src = &data[row * stride..row * stride + w * 4];
+        let dst = &mut out[row * w * 2..(row + 1) * w * 2];
+        for (d, p) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<8>().0) {
+            let (b0, g0, r0) = (p[0] as i32, p[1] as i32, p[2] as i32);
+            let (b1, g1, r1) = (p[4] as i32, p[5] as i32, p[6] as i32);
+            // Sums of the two pixels: the 17th bit halves them.
+            let (b, g, r) = (b0 + b1, g0 + g1, r0 + r1);
+            let cb = (CB_RGB[0] * r + CB_RGB[1] * g + CB_RGB[2] * b + (128 << 17) + (1 << 16)) >> 17;
+            let cr = (CR_RGB[0] * r + CR_RGB[1] * g + CR_RGB[2] * b + (128 << 17) + (1 << 16)) >> 17;
+            *d = [cb as u8, luma(b0, g0, r0), cr as u8, luma(b1, g1, r1)];
+        }
+    }
+    Ok(())
+}
+
 struct Handle(tj::tjhandle);
 
 impl Handle {
@@ -454,6 +505,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn bgra_converts_to_bt709_video_range() {
+        // BGRA pixel pairs, so each pair shares its chroma unmixed.
+        let px = |b: u8, g: u8, r: u8| [b, g, r, 255, b, g, r, 255];
+        let mut out = Vec::new();
+        for (bgr, uyvy) in [
+            ((255, 255, 255), [128, 235, 128, 235]),
+            ((0, 0, 0), [128, 16, 128, 16]),
+            // The test pattern's plates (testsrc), defined in BT.709.
+            ((0, 0, 255), [102, 63, 240, 63]),
+            ((255, 0, 0), [240, 32, 118, 32]),
+        ] {
+            bgra_to_uyvy(2, 1, 8, &px(bgr.0, bgr.1, bgr.2), &mut out).unwrap();
+            assert_eq!(out, uyvy, "BGR {bgr:?}");
+        }
+    }
+
+    #[test]
+    fn bgra_shares_chroma_and_skips_padding() {
+        // Row 1: white | black; row 2: red | red. Stride 12 (4 bytes padding).
+        let data = [
+            255, 255, 255, 0, 0, 0, 0, 0, 9, 9, 9, 9, //
+            0, 0, 255, 0, 0, 0, 255, 0, 9, 9, 9, 9,
+        ];
+        let mut out = Vec::new();
+        bgra_to_uyvy(2, 2, 12, &data, &mut out).unwrap();
+        assert_eq!(out, [128, 235, 128, 16, 102, 63, 240, 63]);
+        // An odd width drops the last column; short buffers are refused.
+        bgra_to_uyvy(3, 1, 12, &data[..12], &mut out).unwrap();
+        assert_eq!(out, [128, 235, 128, 16]);
+        // The last row needs no padding after it: 12 + 8 bytes is enough.
+        assert!(bgra_to_uyvy(2, 2, 12, &data[..20], &mut out).is_ok());
+        assert!(bgra_to_uyvy(2, 2, 12, &data[..19], &mut out).is_err());
+        assert!(bgra_to_uyvy(2, 1, 4, &data, &mut out).is_err());
     }
 
     fn test_uyvy(w: usize, h: usize) -> Vec<u8> {

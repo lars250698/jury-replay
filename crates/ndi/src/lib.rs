@@ -400,10 +400,31 @@ impl Sender {
         timestamp_100ns: Option<i64>,
     ) {
         assert!(data.len() >= stride * height, "UYVY buffer too small");
+        self.send(sys::FOURCC_UYVY, width, height, stride, data, frame_rate, timestamp_100ns);
+    }
+
+    /// Send one progressive BGRA frame, as senders with an alpha channel do
+    /// (e.g. OBS). For tests; otherwise like [`Sender::send_uyvy`].
+    pub fn send_bgra(&mut self, width: usize, height: usize, stride: usize, data: &[u8], frame_rate: (i32, i32)) {
+        assert!(data.len() >= stride * height, "BGRA buffer too small");
+        self.send(sys::FOURCC_BGRA, width, height, stride, data, frame_rate, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn send(
+        &mut self,
+        fourcc: u32,
+        width: usize,
+        height: usize,
+        stride: usize,
+        data: &[u8],
+        frame_rate: (i32, i32),
+        timestamp_100ns: Option<i64>,
+    ) {
         let f = sys::video_frame_v2_t {
             xres: width as i32,
             yres: height as i32,
-            fourcc: sys::FOURCC_UYVY,
+            fourcc,
             frame_rate_n: frame_rate.0,
             frame_rate_d: frame_rate.1,
             picture_aspect_ratio: width as f32 / height as f32,

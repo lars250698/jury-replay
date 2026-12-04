@@ -43,6 +43,8 @@ pub struct NdiSource {
     rx: ndi::Receiver,
     last_stats: Instant,
     dropped: u64,
+    /// BGRA frames converted to UYVY.
+    uyvy: Vec<u8>,
 }
 
 impl NdiSource {
@@ -51,6 +53,7 @@ impl NdiSource {
             rx: ndi::Receiver::new(ndi, source_name, recv_name)?,
             last_stats: Instant::now(),
             dropped: 0,
+            uyvy: Vec::new(),
         })
     }
 }
@@ -59,19 +62,26 @@ impl Source for NdiSource {
     fn capture(&mut self, timeout: Duration, sink: &mut dyn FnMut(RawFrame<'_>)) -> CaptureStatus {
         let status = match self.rx.capture(timeout.as_millis() as u32) {
             ndi::Capture::Video(f) => {
-                if !f.is_uyvy() {
-                    CaptureStatus::Unsupported(f.fourcc_str())
+                // NDI sends UYVY, or BGRA for senders with an alpha channel
+                // (OBS with DistroAV, graphics); BGRA becomes UYVY here.
+                let frame = if f.is_uyvy() {
+                    Some(UyvyFrame { width: f.width(), height: f.height(), stride: f.stride(), data: f.data() })
+                } else if [ndi::FOURCC_BGRA, ndi::FOURCC_BGRX].contains(&f.fourcc())
+                    && codec::bgra_to_uyvy(f.width(), f.height(), f.stride(), f.data(), &mut self.uyvy).is_ok()
+                {
+                    Some(UyvyFrame { width: f.width() & !1, height: f.height(), stride: (f.width() & !1) * 2, data: &self.uyvy })
                 } else {
-                    let (n, d) = f.frame_rate();
-                    let fps = if d > 0 { n as f64 / d as f64 } else { 0.0 };
-                    let fourcc = f.fourcc_str();
-                    sink(RawFrame {
-                        frame: UyvyFrame { width: f.width(), height: f.height(), stride: f.stride(), data: f.data() },
-                        fps,
-                        sender_ts: f.timestamp(),
-                        format: &fourcc,
-                    });
-                    CaptureStatus::Frame
+                    None
+                };
+                match frame {
+                    None => CaptureStatus::Unsupported(f.fourcc_str()),
+                    Some(frame) => {
+                        let (n, d) = f.frame_rate();
+                        let fps = if d > 0 { n as f64 / d as f64 } else { 0.0 };
+                        let fourcc = f.fourcc_str();
+                        sink(RawFrame { frame, fps, sender_ts: f.timestamp(), format: &fourcc });
+                        CaptureStatus::Frame
+                    }
                 }
             }
             ndi::Capture::Timeout | ndi::Capture::Changed => CaptureStatus::Timeout,
@@ -263,5 +273,66 @@ impl Source for SyntheticSource {
             format: "UYVY synthetic",
         });
         CaptureStatus::Frame
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// OBS (DistroAV) sends BGRA; the NDI source must record it as UYVY.
+    #[test]
+    fn ndi_bgra_arrives_as_uyvy() {
+        let ndi = match ndi::Ndi::load() {
+            Ok(n) => n,
+            Err(ndi::NdiError::NotFound { .. }) => {
+                eprintln!("NDI runtime not installed, skipping");
+                return;
+            }
+            Err(e) => panic!("{e}"),
+        };
+        let name = format!("jury-replay-bgra-test-{}", std::process::id());
+        let (w, h) = (64usize, 36usize);
+        // Left half red, right half blue; alpha half transparent (ignored).
+        let mut bgra = vec![0u8; w * 4 * h];
+        for (i, p) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *p = if i % w < w / 2 { [0, 0, 255, 128] } else { [255, 0, 0, 128] };
+        }
+        let mut tx = ndi::Sender::new(&ndi, &name, false).unwrap();
+        let finder = ndi::Finder::new(&ndi).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let full = loop {
+            if let Some(s) = finder.sources().into_iter().find(|s| s.name.contains(&name)) {
+                break s.name;
+            }
+            assert!(Instant::now() < deadline, "sender not discovered");
+            finder.wait(500);
+        };
+        let mut src = NdiSource::new(&ndi, &full, "jury-replay-bgra-test-rx").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            tx.send_bgra(w, h, w * 4, &bgra, (30, 1));
+            let mut got = None;
+            let status = src.capture(Duration::from_millis(100), &mut |raw| {
+                // NDI passed it on as BGRA (so this is our conversion).
+                assert_eq!(raw.format, "BGRA");
+                let f = &raw.frame;
+                // A pixel pair well inside each half of the middle row.
+                let row = &f.data[h / 2 * f.stride..];
+                got = Some((f.width, f.height, row[8..12].to_vec(), row[w * 2 - 12..w * 2 - 8].to_vec()));
+            });
+            if let CaptureStatus::Unsupported(what) = status {
+                panic!("unsupported format {what}");
+            }
+            if let Some((fw, fh, red, blue)) = got {
+                assert_eq!((fw, fh), (w, h));
+                // NDI video is lossy: close to BT.709 red and blue (UYVY order).
+                let close = |a: &[u8], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 8);
+                assert!(close(&red, [102, 63, 240, 63]), "red came out as {red:?}");
+                assert!(close(&blue, [240, 32, 118, 32]), "blue came out as {blue:?}");
+                break;
+            }
+            assert!(Instant::now() < deadline, "no frame received");
+        }
     }
 }
