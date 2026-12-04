@@ -12,3 +12,6 @@ ffmpeg-next = { version = "9.1", default-features = false, features = ["format",
 [features]
 # Link FFmpeg statically (the installers; see packaging/README.md, "FFmpeg").
 static = ["ffmpeg-next/static"]
+# A sender that pushes a recorded clip over SRT, for tests of the receiving
+# side (src/test_sender.rs).
+test-sender = []

@@ -111,18 +111,23 @@ cargo clippy --workspace --all-targets --release -- -D warnings
 cargo test --workspace --release
 ```
 
-The UI tests drive the whole app with test cameras, without a window: they
-click and press keys like the jury does and compare screenshots with the
-references in `crates/app/tests/snapshots` (one per OS):
+The UI tests drive the whole app without a window: they click and press
+keys like the jury does, go through every settings tab, quit, pretend an
+update, receive SRT streams (both ways round) and an NDI sender started by
+the tests themselves, and compare screenshots with the references in
+`crates/app/tests/snapshots` (one per OS). They need the FFmpeg that ships
+(SRT; see `packaging/README.md`, "FFmpeg"). On macOS:
 
 ```bash
-cargo test -p app --release --features e2e e2e
+packaging/build-ffmpeg.sh
+PKG_CONFIG_PATH=$PWD/target/ffmpeg/lib/pkgconfig cargo test -p app --release --features e2e,bundled-ffmpeg e2e
 ```
 
-After an intended change of the screen, run them with `UPDATE_SNAPSHOTS=1`
-and check the new references before committing. On Windows add
-`bundled-ffmpeg` to the features. CI runs them every night and on pull
-requests with the label `e2e` (see `packaging/README.md`).
+On Windows it's the same `cargo test` with vcpkg's FFmpeg. Without NDI
+installed the NDI test skips itself. After an intended change of the
+screen, run them with `UPDATE_SNAPSHOTS=1` and check the new references
+before committing. CI runs them every night and on pull requests with the
+label `e2e` (see `packaging/README.md`).
 
 ## How it's built
 

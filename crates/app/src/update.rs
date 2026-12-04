@@ -94,6 +94,12 @@ impl Updates {
         self.spawn_check(Duration::ZERO);
     }
 
+    /// Pretends a state, for the UI tests.
+    #[cfg(all(test, feature = "e2e"))]
+    pub fn set_state(&self, s: State) {
+        *self.state.lock() = s;
+    }
+
     fn spawn_check(&self, delay: Duration) {
         let (state, found, ctx) = (self.state.clone(), self.found.clone(), self.ctx.clone());
         spawn("update-check", move || {

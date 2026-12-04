@@ -468,7 +468,7 @@ impl Setup {
                     ui.checkbox(&mut slot.enabled, tr("Enabled"));
                 });
                 egui::Grid::new(("slot", i)).num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    ui.label(tr("Source"));
+                    let source_label = ui.label(tr("Source")).id;
                     let shown = match slot.source.as_str() {
                         _ if login.is_some() => trf("{} (IP camera)", &[&login.as_ref().map(|l| l.camera.name.as_str()).unwrap_or_default()]),
                         _ if listen_port.is_some() => tr("SRT sender (phone, encoder) sends to this computer").to_owned(),
@@ -486,7 +486,7 @@ impl Setup {
                         s if found.iter().any(|f| f == s) => s.to_owned(),
                         s => trf("{} (not on the network)", &[&s]),
                     };
-                    egui::ComboBox::from_id_salt(("source", i)).width(380.0).selected_text(shown).show_ui(ui, |ui| {
+                    let combo = egui::ComboBox::from_id_salt(("source", i)).width(380.0).selected_text(shown).show_ui(ui, |ui| {
                         if ui.selectable_label(slot.source.is_empty() && typed.is_none() && login.is_none(), tr("None")).clicked() {
                             slot.source.clear();
                             *typed = None;
@@ -535,16 +535,18 @@ impl Setup {
                             }
                         }
                     });
+                    // Fields carry their label's name (screen readers, UI tests).
+                    combo.response.labelled_by(source_label);
                     if config::device_id(&slot.source).is_none() {
                         slot.device_name.clear();
                     }
                     ui.end_row();
                     if let Some(l) = login.as_mut() {
-                        ui.label(tr("User name"));
-                        ui.add(egui::TextEdit::singleline(&mut l.user).desired_width(200.0));
+                        let name = ui.label(tr("User name")).id;
+                        ui.add(egui::TextEdit::singleline(&mut l.user).desired_width(200.0)).labelled_by(name);
                         ui.end_row();
-                        ui.label(tr("Password"));
-                        ui.add(egui::TextEdit::singleline(&mut l.password).password(true).desired_width(200.0));
+                        let name = ui.label(tr("Password")).id;
+                        ui.add(egui::TextEdit::singleline(&mut l.password).password(true).desired_width(200.0)).labelled_by(name);
                         ui.end_row();
                         ui.label("");
                         ui.vertical(|ui| {
@@ -575,8 +577,8 @@ impl Setup {
                         // The port on the label's row; the hint and addresses
                         // below (a grid label sits level with the middle of
                         // its row, so one tall cell would push it down).
-                        ui.label(tr("Port"));
-                        if ui.add(egui::DragValue::new(&mut port).range(1024..=65535).speed(1.0)).changed() {
+                        let name = ui.label(tr("Port")).id;
+                        if ui.add(egui::DragValue::new(&mut port).range(1024..=65535).speed(1.0)).labelled_by(name).changed() {
                             slot.source = stream::listener_url(port);
                         }
                         ui.end_row();
@@ -594,12 +596,12 @@ impl Setup {
                         ui.end_row();
                     }
                     if let Some(text) = typed.as_mut() {
-                        ui.label(tr("Address"));
+                        let name = ui.label(tr("Address")).id;
                         ui.vertical(|ui| {
                             let edit = egui::TextEdit::singleline(text)
                                 .hint_text("srt://vmix-pc:9000  ·  rtsp://camera/stream1  ·  rtmp://server/live/key")
                                 .desired_width(380.0);
-                            if ui.add(edit).changed() {
+                            if ui.add(edit).labelled_by(name).changed() {
                                 let t = text.trim();
                                 slot.source = if stream::is_stream_url(t) { t.to_owned() } else { String::new() };
                             }
@@ -609,12 +611,12 @@ impl Setup {
                         });
                         ui.end_row();
                     }
-                    ui.label(tr("Label"));
-                    ui.add(egui::TextEdit::singleline(&mut slot.label).hint_text(default_label).desired_width(380.0));
+                    let name = ui.label(tr("Label")).id;
+                    ui.add(egui::TextEdit::singleline(&mut slot.label).hint_text(default_label).desired_width(380.0)).labelled_by(name);
                     ui.end_row();
-                    ui.label(tr("Sync offset"));
+                    let name = ui.label(tr("Sync offset")).id;
                     ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut slot.offset_ms).range(0..=5000).suffix(" ms").speed(1.0));
+                        ui.add(egui::DragValue::new(&mut slot.offset_ms).range(0..=5000).suffix(" ms").speed(1.0)).labelled_by(name);
                         ui.label(RichText::new(tr("delay this camera's timing to line it up")).weak());
                     });
                     ui.end_row();
@@ -661,11 +663,11 @@ impl Setup {
         let b = &mut self.draft.buffer;
         let draft_inputs = self.draft.inputs.iter().filter(|s| s.enabled && !s.source.is_empty()).count();
         egui::Grid::new("buffer").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-            ui.label(tr("Buffer length"));
-            ui.add(egui::DragValue::new(&mut b.seconds).range(SECONDS_RANGE).suffix(" s").speed(1.0));
+            let name = ui.label(tr("Buffer length")).id;
+            ui.add(egui::DragValue::new(&mut b.seconds).range(SECONDS_RANGE).suffix(" s").speed(1.0)).labelled_by(name);
             ui.end_row();
-            ui.label(tr("JPEG quality"));
-            ui.add(egui::Slider::new(&mut b.jpeg_quality, QUALITY_RANGE));
+            let name = ui.label(tr("JPEG quality")).id;
+            ui.add(egui::Slider::new(&mut b.jpeg_quality, QUALITY_RANGE)).labelled_by(name);
             ui.end_row();
         });
         ui.label(RichText::new(tr("Higher quality uses more memory per second of footage. 85 is the tested default.")).weak());
@@ -736,8 +738,8 @@ impl Setup {
     fn controls_tab(&mut self, ui: &mut egui::Ui) {
         let c = &mut self.draft.controls;
         egui::Grid::new("controls").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-            ui.label(tr("Jump back / forward"));
-            ui.add(seconds_value(&mut c.back_seconds, BACK_RANGE, 0.5, 1));
+            let name = ui.label(tr("Jump back / forward")).id;
+            ui.add(seconds_value(&mut c.back_seconds, BACK_RANGE, 0.5, 1)).labelled_by(name);
             ui.end_row();
             ui.label(tr("Slow motion speed"));
             ui.horizontal(|ui| {
@@ -756,14 +758,14 @@ impl Setup {
                 ui.add(egui::Label::new(RichText::new(tr("Off: playback goes on from the oldest footage.")).weak()).wrap());
             });
             ui.end_row();
-            ui.label(tr("When idle"));
+            let idle_label = ui.label(tr("When idle")).id;
             ui.horizontal(|ui| {
                 let mut on = c.idle_live_seconds > 0.0;
                 if ui.checkbox(&mut on, tr("Return to live after")).changed() {
                     c.idle_live_seconds = if on { 120.0 } else { 0.0 };
                 }
                 if on {
-                    ui.add(seconds_value(&mut c.idle_live_seconds, 5.0..=3600.0, 1.0, 0));
+                    ui.add(seconds_value(&mut c.idle_live_seconds, 5.0..=3600.0, 1.0, 0)).labelled_by(idle_label);
                     ui.label(tr("without input"));
                 }
             });
@@ -824,7 +826,7 @@ impl Setup {
             ui.add_space(10.0);
         };
         ui.horizontal(|ui| {
-            ui.label(tr("Language"));
+            let language_label = ui.label(tr("Language")).id;
             let name = |setting: &str| match setting {
                 "en" => i18n::native_name(i18n::Lang::En).to_owned(),
                 "de" => i18n::native_name(i18n::Lang::De).to_owned(),
@@ -834,19 +836,21 @@ impl Setup {
                 for s in i18n::SETTINGS {
                     ui.selectable_value(&mut d.language, s.to_owned(), name(s));
                 }
-            });
+            })
+            .response
+            .labelled_by(language_label);
         });
         hint(ui, tr("Automatic follows the system language. Applies at once."));
         ui.checkbox(&mut d.fullscreen, tr("Full screen"));
         hint(ui, tr("Fill the whole screen. Applies at once."));
         ui.horizontal(|ui| {
-            ui.label(tr("Monitor"));
-            ui.add(egui::DragValue::new(&mut d.monitor).range(0..=8));
+            let name = ui.label(tr("Monitor")).id;
+            ui.add(egui::DragValue::new(&mut d.monitor).range(0..=8)).labelled_by(name);
         });
         hint(ui, tr("0 = where the window opens; 1, 2 … in the system's order. Applies at the next start."));
         ui.horizontal(|ui| {
-            ui.label(tr("Settings PIN"));
-            ui.add(egui::TextEdit::singleline(&mut self.draft.setup.pin).desired_width(120.0).char_limit(12));
+            let name = ui.label(tr("Settings PIN")).id;
+            ui.add(egui::TextEdit::singleline(&mut self.draft.setup.pin).desired_width(120.0).char_limit(12)).labelled_by(name);
         });
         hint(ui, tr("Leave empty for no PIN. Keeps curious hands out; it's not a password."));
         self.draft.setup.pin.retain(|c| c.is_ascii_digit());

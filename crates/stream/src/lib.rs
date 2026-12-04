@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 
 use ffmpeg_next as ff;
 
+#[cfg(feature = "test-sender")]
+pub mod test_sender;
+
 /// Address schemes Jury Replay accepts as stream sources.
 pub const SCHEMES: [&str; 3] = ["rtsp", "srt", "rtmp"];
 

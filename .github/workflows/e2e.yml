@@ -1,7 +1,9 @@
 name: E2E
 
-# The UI tests that drive the whole app (crates/app/src/e2e.rs), on macOS
-# and Windows:
+# The UI tests that drive the whole app (crates/app/src/e2e/), on macOS
+# and Windows: the jury screen, the settings, quitting and updates, and
+# real sources (SRT streams both ways round, an NDI sender) started by the
+# tests on the runner itself. They run:
 # - every night on main, when main changed since the last nightly run that
 #   passed;
 # - on a pull request: add the label "e2e" (again, after new pushes). Only
@@ -79,14 +81,44 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-      # As in CI's checks: Homebrew's FFmpeg on macOS, the static one on
-      # Windows (vcpkg, cached between runs).
+      # The NDI SDK, for the test with an NDI sender (as in CI's package job).
+      - name: NDI SDK (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 20
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ndi-sdk.pkg" "https://downloads.ndi.tv/SDK/NDI_SDK_Mac/Install_NDI_SDK_v6_Apple.pkg"
+          sudo installer -pkg "$RUNNER_TEMP/ndi-sdk.pkg" -target /
+      - name: NDI SDK (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 20
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $exe = "$env:RUNNER_TEMP\ndi-sdk.exe"
+          $log = "$env:RUNNER_TEMP\ndi-sdk-install.log"
+          Invoke-WebRequest "https://downloads.ndi.tv/SDK/NDI_SDK/NDI%206%20SDK.exe" -OutFile $exe
+          # Wait for the installer itself only: Start-Process -Wait also waits
+          # for anything it leaves running and then never returns.
+          $p = Start-Process -PassThru -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$log`""
+          $null = $p.Handle  # keeps the exit code readable after it exits
+          $done = $p.WaitForExit(10 * 60 * 1000)
+          if (Test-Path $log) { Get-Content $log -Tail 30 }
+          if (-not $done) { throw "The NDI SDK installer didn't finish within 10 minutes (log above)" }
+          if ($p.ExitCode -ne 0) { throw "The NDI SDK installer failed with exit code $($p.ExitCode)" }
+      # The FFmpeg that ships, on both: the stream tests need SRT, which
+      # Homebrew's FFmpeg lacks. Both builds are cached between runs.
       - name: Build tools (macOS)
-        id: brew
+        if: runner.os == 'macOS'
+        run: brew install jpeg-turbo pkgconf cmake
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'macOS'
+        with:
+          path: target/ffmpeg
+          key: ffmpeg-macos-${{ hashFiles('packaging/build-ffmpeg.sh') }}
+      - name: FFmpeg (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install jpeg-turbo pkgconf ffmpeg
-          echo "ffmpeg=$(brew list --versions ffmpeg | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+          packaging/build-ffmpeg.sh target/ffmpeg
+          echo "PKG_CONFIG_PATH=$PWD/target/ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
       - name: Build tools (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -97,20 +129,22 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 90
         uses: ./.github/actions/windows-ffmpeg
+      # After FFmpeg, whose version is part of the key: Rust copies the static
+      # libraries into ffmpeg-sys-next's build.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: e2e-${{ steps.brew.outputs.ffmpeg && format('ffmpeg-{0}', steps.brew.outputs.ffmpeg) || steps.ffmpeg.outputs.key }}
+          key: e2e-${{ runner.os == 'macOS' && format('ffmpeg-{0}', hashFiles('packaging/build-ffmpeg.sh')) || steps.ffmpeg.outputs.key }}
       - name: UI tests
         shell: bash
         env:
           E2E_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
           UPDATE_SNAPSHOTS: ${{ inputs.update_snapshots && '1' || '' }}
+          # NDI is installed above: its test mustn't skip itself.
+          E2E_REQUIRE_NDI: '1'
         run: |
           # An empty UPDATE_SNAPSHOTS would still count as set.
           if [ -z "$UPDATE_SNAPSHOTS" ]; then unset UPDATE_SNAPSHOTS; fi
-          features=e2e
-          if [ "$RUNNER_OS" = Windows ]; then features=e2e,bundled-ffmpeg; fi
-          cargo test --locked --release -p app --features "$features" e2e -- --nocapture
+          cargo test --locked --release -p app --features e2e,bundled-ffmpeg e2e -- --nocapture
       # Always: the screens the tests saw, plus new screenshots and their
       # differences where a comparison failed.
       - if: always()
