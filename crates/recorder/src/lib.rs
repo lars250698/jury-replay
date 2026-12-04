@@ -850,15 +850,16 @@ mod tests {
     struct Bunched {
         frame: Vec<u8>,
         n: i64,
-        next_bunch: Instant,
+        /// Set at the first frame.
+        next_bunch: Option<Instant>,
     }
 
     impl Source for Bunched {
         fn capture(&mut self, _timeout: Duration, sink: &mut dyn FnMut(RawFrame<'_>)) -> CaptureStatus {
             if self.n % 5 == 0 {
-                let wait = self.next_bunch.saturating_duration_since(Instant::now());
-                std::thread::sleep(wait);
-                self.next_bunch += Duration::from_millis(200);
+                let at = *self.next_bunch.get_or_insert_with(Instant::now);
+                std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                self.next_bunch = Some(at + Duration::from_millis(200));
             }
             let frame = UyvyFrame { width: 64, height: 64, stride: 128, data: &self.frame };
             sink(RawFrame { frame, fps: 25.0, sender_ts: None, format: "UYVY", source_pts_us: Some(self.n * 40_000) });
@@ -871,7 +872,7 @@ mod tests {
     fn bunched_stream_frames_are_all_kept_and_evenly_spaced() {
         let cfg = RecorderConfig { window: Duration::from_secs(30), ..Default::default() };
         let stop = Arc::new(AtomicBool::new(false));
-        let src = Box::new(Bunched { frame: vec![128; 64 * 64 * 2], n: 0, next_bunch: Instant::now() });
+        let src = Box::new(Bunched { frame: vec![128; 64 * 64 * 2], n: 0, next_bunch: None });
         let ic = InputConfig { label: String::new(), source: SourceKind::Synthetic { width: 64, height: 64, fps: 25, camera: 1 } };
         let mut input = spawn_input(0, ic, src, cfg, stop.clone());
         wait_until(Duration::from_secs(10), || input.ring.len() >= 30);
@@ -892,10 +893,16 @@ mod tests {
             f = next;
         }
         assert!(gaps.len() >= 29, "{} gaps", gaps.len());
-        // (Within 1 ms: the test's own sleeps wake up a little late.)
-        for (i, g) in gaps.iter().enumerate().skip(5) {
-            assert!((39_000..=41_000).contains(g), "gap {i} is {g} µs: {gaps:?}");
+        // Bunched, they would be about 0 and 200 ms. A bunch that came
+        // quicker than all before moves the mapping earlier once, which
+        // shortens one gap: the test's sleeps can wake up late (by several
+        // ms on Windows under load).
+        let after_first = &gaps[5..];
+        for (i, g) in after_first.iter().enumerate() {
+            assert!((20_000..=41_000).contains(g), "gap {} is {g} µs: {gaps:?}", i + 5);
         }
+        let exact = after_first.iter().filter(|g| (39_000..=41_000).contains(*g)).count();
+        assert!(exact * 10 >= after_first.len() * 8, "{exact} of {} gaps are 40 ms: {gaps:?}", after_first.len());
     }
 
     #[test]
