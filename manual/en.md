@@ -277,6 +277,8 @@ These take effect at once, without restarting recording.
 For checking and troubleshooting: NDI version, memory and CPU use, screen
 rate, where the settings file and the log file are, and per camera the
 frame rate, dropped frames, buffer fill, signal losses and restarts.
+*Thinned* counts frames left out on purpose because the camera sends
+faster than the app records (60 frames per second); that is not a fault.
 **Show the log folder** opens the folder with the log files. *Updates*
 shows whether a newer version is available (see *Updating*).
 

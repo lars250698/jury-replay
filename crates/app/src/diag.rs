@@ -26,6 +26,9 @@ pub struct InputHealth {
     pub encode_ms: f64,
     pub queue_drops: u64,
     pub source_drops: u64,
+    /// Frames left out on purpose: the source sends faster than the
+    /// frame-rate limit.
+    pub thinned: u64,
     pub buffer_s: f64,
     pub window_s: f64,
     pub buffer_mb: f64,
@@ -49,8 +52,8 @@ pub struct InputHealth {
 impl InputHealth {
     pub fn line(&self, n: usize) -> String {
         format!(
-            "C{n}  {:>4.1} fps  enc {:.1} ms  drops q{} src{}  buffer {:>4.1} s {:>4.0}/{:.0} MB  cache {:>3.0} MB  · {}",
-            self.fps, self.encode_ms, self.queue_drops, self.source_drops, self.buffer_s, self.buffer_mb, self.capacity_mb, self.cache_mb, self.format
+            "C{n}  {:>4.1} fps  enc {:.1} ms  drops q{} src{} thin{}  buffer {:>4.1} s {:>4.0}/{:.0} MB  cache {:>3.0} MB  · {}",
+            self.fps, self.encode_ms, self.queue_drops, self.source_drops, self.thinned, self.buffer_s, self.buffer_mb, self.capacity_mb, self.cache_mb, self.format
         )
     }
 }
@@ -64,7 +67,7 @@ struct Seen {
     signal: Option<bool>,
     lost_at: Option<Instant>,
     format: Option<(usize, usize, i64)>,
-    drops_reported: (u64, u64, u64),
+    drops_reported: (u64, u64, u64, u64),
     restarts: u64,
     playback_restarts: u64,
     buffer_grown: u64,
@@ -143,6 +146,7 @@ impl Health {
             h.encode_ms = if enc > seen.encoded { enc_us.saturating_sub(seen.encode_us) as f64 / (enc - seen.encoded) as f64 / 1000.0 } else { 0.0 };
             h.queue_drops = s.queue_dropped.load(Ordering::Relaxed);
             h.source_drops = s.source_dropped.load(Ordering::Relaxed);
+            h.thinned = s.rate_skipped.load(Ordering::Relaxed);
             h.encode_errors = s.encode_errors.load(Ordering::Relaxed);
             // In the operator's terms: the headroom recorded on top of the
             // set length doesn't count.
@@ -221,14 +225,18 @@ impl Health {
 
             // Drops, summed up per minute.
             if report_drops {
-                let now_drops = (h.queue_drops, h.source_drops, h.encode_errors);
-                let (q, src, e) = (
+                let now_drops = (h.queue_drops, h.source_drops, h.encode_errors, h.thinned);
+                let (q, src, e, thin) = (
                     now_drops.0 - seen.drops_reported.0.min(now_drops.0),
                     now_drops.1 - seen.drops_reported.1.min(now_drops.1),
                     now_drops.2 - seen.drops_reported.2.min(now_drops.2),
+                    now_drops.3 - seen.drops_reported.3.min(now_drops.3),
                 );
                 if q + src + e > 0 {
-                    log::warn(format!("{name}: in the last minute {q} frames dropped (encoder busy), {src} lost in NDI, {e} encode errors"));
+                    log::warn(format!("{name}: in the last minute {q} frames dropped (encoder busy), {src} lost by the source, {e} encode errors"));
+                }
+                if thin > 0 {
+                    log::info(format!("{name}: in the last minute {thin} frames left out on purpose (the source sends faster than the frame-rate limit)"));
                 }
                 seen.drops_reported = now_drops;
             }

@@ -900,8 +900,8 @@ fn diagnostics_tab(ui: &mut egui::Ui, cx: &Context<'_>) {
             ui.label(RichText::new(trf("Camera {} (slot {})", &[&(cam + 1), &slot])).strong());
             let mono = |t: String| RichText::new(t).monospace().size(12.0);
             ui.label(mono(trf(
-                "{} fps   encode {} ms   drops: queue {} source {}",
-                &[&num(h.fps, 1), &num(h.encode_ms, 1), &h.queue_drops, &h.source_drops],
+                "{} fps   encode {} ms   drops: queue {} source {}   thinned {}",
+                &[&num(h.fps, 1), &num(h.encode_ms, 1), &h.queue_drops, &h.source_drops, &h.thinned],
             )));
             ui.label(mono(trf(
                 "buffer {} s   {} of {} MB   cache {} MB",

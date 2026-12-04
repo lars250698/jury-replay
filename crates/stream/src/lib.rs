@@ -61,6 +61,10 @@ pub struct Frame {
     pub width: usize,
     pub height: usize,
     pub data: Vec<u8>,
+    /// The picture's presentation time in the stream (µs on the stream's
+    /// own clock, not the computer's), if the stream has one. Frames often
+    /// arrive in bunches; this says when each was meant to be shown.
+    pub pts_us: Option<i64>,
 }
 
 /// What [`Stream::next`] found.
@@ -69,6 +73,9 @@ pub enum Next {
     Timeout,
     /// Not receiving (yet); the text says why, e.g. "server not reachable".
     Status(String),
+    /// The receiving thread has ended (it failed); this stream will deliver
+    /// nothing more. Open a new one.
+    Ended,
 }
 
 /// What the stream is, once connected: e.g. "H.264 RTSP" and 30 fps.
@@ -84,7 +91,9 @@ enum Msg {
 }
 
 /// How long to wait before connecting again after a failure.
-const RETRY: Duration = Duration::from_secs(2);
+pub const RETRY: Duration = Duration::from_secs(2);
+/// Decoded pictures that may wait to be taken.
+const QUEUE: usize = 8;
 /// Connecting and reading the first pictures may take this long.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a listener waits before opening its port again.
@@ -109,8 +118,10 @@ impl Stream {
     /// frame arrives through [`Stream::next`].
     pub fn open(url: &str) -> Stream {
         init();
-        let (tx, rx) = sync_channel(3);
-        let (spare_tx, spare_rx) = sync_channel(4);
+        // Decoded pictures waiting to be taken (about 4 MB each at 1080p):
+        // room for the bunches network streams arrive in.
+        let (tx, rx) = sync_channel(QUEUE);
+        let (spare_tx, spare_rx) = sync_channel(QUEUE + 1);
         let stop = Arc::new(AtomicBool::new(false));
         let dropped = Arc::new(AtomicU64::new(0));
         let info = Arc::new(Mutex::new(Info::default()));
@@ -125,11 +136,23 @@ impl Stream {
             Ok(Msg::Frame(f)) => Next::Frame(f),
             Ok(Msg::Status(s)) => Next::Status(s),
             Err(RecvTimeoutError::Timeout) => Next::Timeout,
-            Err(RecvTimeoutError::Disconnected) => {
-                std::thread::sleep(timeout);
-                Next::Status("stream error: the receiver stopped".into())
-            }
+            // The worker ended (a panic, or it couldn't be started).
+            Err(RecvTimeoutError::Disconnected) => Next::Ended,
         }
+    }
+
+    /// A stream that delivers `frames` small pictures (with presentation
+    /// times) and then ends, as a failed worker would. For tests.
+    #[doc(hidden)]
+    pub fn fake(frames: usize) -> Stream {
+        let (tx, rx) = sync_channel(frames.max(1));
+        let (spare_tx, _) = sync_channel(1);
+        for i in 0..frames {
+            let _ = tx.send(Msg::Frame(Frame { width: 4, height: 2, data: vec![128; 16], pts_us: Some(i as i64 * 40_000) }));
+        }
+        drop(tx);
+        let none = || Arc::new(AtomicU64::new(0));
+        Stream { rx, spare_tx, stop: Arc::new(AtomicBool::new(false)), dropped: none(), info: Arc::new(Mutex::new(Info::default())), thread: None }
     }
 
     /// Hands a frame's buffer back for reuse.
@@ -253,6 +276,7 @@ impl Worker {
         };
         let Some(video) = input.streams().best(ff::media::Type::Video) else { return ("stream has no video".into(), false) };
         let index = video.index();
+        let time_base = video.time_base();
         let rate = video.avg_frame_rate();
         let rate = if rate.denominator() > 0 && rate.numerator() > 0 { rate } else { video.rate() };
         let fps = if rate.denominator() > 0 && rate.numerator() > 0 { usual_rate(f64::from(rate)) } else { 30.0 };
@@ -294,7 +318,8 @@ impl Worker {
                 match to_uyvy.run(&decoded, &mut uyvy) {
                     Ok(Some((w, h))) => {
                         got_picture = true;
-                        self.send(&uyvy, w, h);
+                        let pts = decoded.timestamp().and_then(|t| to_us(t, time_base));
+                        self.send(&uyvy, w, h, pts);
                     }
                     Ok(None) => {}
                     Err(why) => return (why, got_picture),
@@ -303,14 +328,14 @@ impl Worker {
         }
     }
 
-    fn send(&self, pic: &ff::frame::Video, w: usize, h: usize) {
+    fn send(&self, pic: &ff::frame::Video, w: usize, h: usize, pts_us: Option<i64>) {
         let mut data = self.spare_rx.try_recv().unwrap_or_default();
         data.clear();
         let (stride, src) = (pic.stride(0), pic.data(0));
         for y in 0..h {
             data.extend_from_slice(&src[y * stride..y * stride + w * 2]);
         }
-        match self.tx.try_send(Msg::Frame(Frame { width: w, height: h, data })) {
+        match self.tx.try_send(Msg::Frame(Frame { width: w, height: h, data, pts_us })) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) => {
                 self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -318,6 +343,12 @@ impl Worker {
             Err(TrySendError::Disconnected(_)) => {}
         }
     }
+}
+
+/// A time in `time_base` units as µs, if it can be converted.
+fn to_us(t: i64, time_base: ff::Rational) -> Option<i64> {
+    let (num, den) = (time_base.numerator() as i128, time_base.denominator() as i128);
+    (num > 0 && den > 0).then(|| (t as i128 * num * 1_000_000 / den) as i64)
 }
 
 /// FFmpeg options for low delay, per protocol.

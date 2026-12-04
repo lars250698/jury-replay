@@ -326,7 +326,8 @@ fn spawn_input(idx: usize, config: InputConfig, mut source: Box<dyn Source>, cfg
     let live: Arc<Mutex<Option<Arc<LiveFrame>>>> = Arc::new(Mutex::new(None));
     let stats = Arc::new(InputStats::default());
     *stats.format.lock() = "connecting".into();
-    let (tx, rx): (ChanTx<Arc<LiveFrame>>, ChanRx<Arc<LiveFrame>>) = bounded(4);
+    // Room for a bunch of frames from a network stream.
+    let (tx, rx): (ChanTx<Queued>, ChanRx<Queued>) = bounded(8);
     let max_pixels = cfg.max_pixels;
 
     let capture = {
@@ -387,15 +388,75 @@ struct CaptureCx {
     live: Arc<Mutex<Option<Arc<LiveFrame>>>>,
     stats: Arc<InputStats>,
     stop: Arc<AtomicBool>,
-    tx: ChanTx<Arc<LiveFrame>>,
+    tx: ChanTx<Queued>,
     max_pixels: usize,
+}
+
+/// A frame on its way to the encoder.
+struct Queued {
+    frame: Arc<LiveFrame>,
+    /// Time used to keep to `max_fps`: evenly spaced for a source that sends
+    /// its own frame times, even when frames arrive in bunches.
+    rate_us: i64,
+}
+
+/// Source frame times this far behind the arrival time are taken as drift:
+/// the mapping starts again from the arrival time.
+const MAX_LAG_US: i64 = 500_000;
+/// A step in the source's frame times larger than this (or backwards) is a
+/// jump, e.g. after the sender restarted.
+const MAX_STEP_US: i64 = 2_000_000;
+
+/// Turns arrival times, and the source's own frame times where it has them,
+/// into frame times on the shared clock.
+///
+/// A source time is mapped with an offset so that a frame never lies after
+/// its arrival: the offset follows the quickest delivery seen so far. Frames
+/// that came in a bunch so keep their even spacing, after the first bunch.
+#[derive(Default)]
+struct Timing {
+    /// Source clock → shared clock, once known.
+    offset: Option<i64>,
+    last_src: i64,
+    last_pts: i64,
+    last_rate: i64,
+}
+
+impl Timing {
+    /// Frame time and rate time for a frame that arrived at `arrival`.
+    fn next(&mut self, arrival: i64, src: Option<i64>) -> (i64, i64) {
+        let (t, rate) = match src {
+            None => (arrival, arrival),
+            Some(s) => {
+                let step = s - self.last_src;
+                let continuous = self.offset.is_some() && step > 0 && step <= MAX_STEP_US;
+                let mut off = match self.offset {
+                    Some(o) if continuous => o,
+                    _ => arrival - s,
+                };
+                // Faster delivery than before, or drifted too far behind.
+                if s + off > arrival || s + off < arrival - MAX_LAG_US {
+                    off = arrival - s;
+                }
+                self.offset = Some(off);
+                self.last_src = s;
+                let rate = if continuous { self.last_rate + step } else { arrival };
+                (s + off, rate)
+            }
+        };
+        // Strictly increasing per input, even if two frames land in the same µs.
+        let pts = t.max(self.last_pts + 1);
+        self.last_pts = pts;
+        self.last_rate = rate.max(self.last_rate + 1);
+        (pts, self.last_rate)
+    }
 }
 
 /// Capture loop: source → live slot + encoder queue. Returns when stopping.
 fn run_capture(source: &mut dyn Source, cx: &CaptureCx) {
     let CaptureCx { live, stats, stop, tx, max_pixels } = cx;
     let max_pixels = *max_pixels;
-    let mut last_pts = i64::MIN;
+    let mut timing = Timing { last_pts: i64::MIN / 2, last_rate: i64::MIN / 2, ..Default::default() };
     let mut last_arrival: Option<i64> = None;
     let mut interval_us = 0.0f64; // smoothed frame interval
     let mut samples = 0u32; // intervals since the last gap
@@ -426,10 +487,9 @@ fn run_capture(source: &mut dyn Source, cx: &CaptureCx) {
                 }
             }
             last_arrival = Some(now);
-            // Arrival time; strictly increasing per input, even if two frames
-            // land in the same µs. (Sync offsets are applied at playback.)
-            let pts = now.max(last_pts + 1);
-            last_pts = pts;
+            // Arrival time, or the source's own time where it sends one.
+            // (Sync offsets are applied at playback.)
+            let (pts, rate_us) = timing.next(now, raw.source_pts_us);
             // Copy out of the source's buffer, dropping any stride padding.
             let mut uyvy = Vec::with_capacity(w * 2 * h);
             for row in 0..h {
@@ -440,7 +500,7 @@ fn run_capture(source: &mut dyn Source, cx: &CaptureCx) {
             *live.lock() = Some(frame.clone());
             stats.captured.fetch_add(1, Ordering::Relaxed);
             stats.last_frame_us.store(now.max(1), Ordering::Relaxed);
-            match tx.try_send(frame) {
+            match tx.try_send(Queued { frame, rate_us }) {
                 Ok(()) => {}
                 Err(TrySendError::Full(_)) => {
                     stats.queue_dropped.fetch_add(1, Ordering::Relaxed);
@@ -466,7 +526,7 @@ fn run_capture(source: &mut dyn Source, cx: &CaptureCx) {
 const EXPIRE_EVERY: Duration = Duration::from_millis(500);
 
 /// Encoder loop: queue → JPEG → ring. Returns when the capture side is gone.
-fn run_encoder(rx: &ChanRx<Arc<LiveFrame>>, ring: &Ring, stats: &InputStats, cfg: &RecorderConfig) {
+fn run_encoder(rx: &ChanRx<Queued>, ring: &Ring, stats: &InputStats, cfg: &RecorderConfig) {
     let mut enc = match Encoder::new(cfg.jpeg_quality, cfg.subsampling) {
         Ok(e) => e,
         Err(e) => {
@@ -482,8 +542,8 @@ fn run_encoder(rx: &ChanRx<Arc<LiveFrame>>, ring: &Ring, stats: &InputStats, cfg
     // Ends when the capture thread exits and drops the sender. While no
     // frames come (signal lost), old footage still leaves the ring on time.
     loop {
-        let frame = match rx.recv_timeout(EXPIRE_EVERY) {
-            Ok(f) => f,
+        let (frame, rate_us) = match rx.recv_timeout(EXPIRE_EVERY) {
+            Ok(q) => (q.frame, q.rate_us),
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
                 ring.expire(clock::now_us());
                 continue;
@@ -491,7 +551,7 @@ fn run_encoder(rx: &ChanRx<Arc<LiveFrame>>, ring: &Ring, stats: &InputStats, cfg
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
         };
         // Thin sources faster than max_fps (arrival jitter is tolerated).
-        if !thinner.admit(frame.pts_us) {
+        if !thinner.admit(rate_us) {
             stats.rate_skipped.fetch_add(1, Ordering::Relaxed);
             continue;
         }
@@ -706,6 +766,106 @@ mod tests {
         let big = &rec.inputs[1];
         assert_eq!(big.stats.encoded.load(Ordering::Relaxed), 0);
         assert!(big.stats.oversize_refused.load(Ordering::Relaxed) > 10);
+    }
+
+    /// Delivers frames 40 ms apart on its own clock, in bunches of five
+    /// every 200 ms, like a network stream.
+    struct Bunched {
+        frame: Vec<u8>,
+        n: i64,
+        next_bunch: Instant,
+    }
+
+    impl Source for Bunched {
+        fn capture(&mut self, _timeout: Duration, sink: &mut dyn FnMut(RawFrame<'_>)) -> CaptureStatus {
+            if self.n % 5 == 0 {
+                let wait = self.next_bunch.saturating_duration_since(Instant::now());
+                std::thread::sleep(wait);
+                self.next_bunch += Duration::from_millis(200);
+            }
+            let frame = UyvyFrame { width: 64, height: 64, stride: 128, data: &self.frame };
+            sink(RawFrame { frame, fps: 25.0, sender_ts: None, format: "UYVY", source_pts_us: Some(self.n * 40_000) });
+            self.n += 1;
+            CaptureStatus::Frame
+        }
+    }
+
+    #[test]
+    fn bunched_stream_frames_are_all_kept_and_evenly_spaced() {
+        let cfg = RecorderConfig { window: Duration::from_secs(30), ..Default::default() };
+        let stop = Arc::new(AtomicBool::new(false));
+        let src = Box::new(Bunched { frame: vec![128; 64 * 64 * 2], n: 0, next_bunch: Instant::now() });
+        let ic = InputConfig { label: String::new(), source: SourceKind::Synthetic { width: 64, height: 64, fps: 25, camera: 1 } };
+        let mut input = spawn_input(0, ic, src, cfg, stop.clone());
+        wait_until(Duration::from_secs(10), || input.ring.len() >= 30);
+        stop.store(true, Ordering::Relaxed);
+        for t in input.threads.drain(..) {
+            t.join().unwrap();
+        }
+        let st = &input.stats;
+        assert_eq!(st.rate_skipped.load(Ordering::Relaxed), 0, "bunched frames thinned");
+        assert_eq!(st.queue_dropped.load(Ordering::Relaxed), 0);
+        let captured = st.captured.load(Ordering::Relaxed);
+        assert_eq!(input.ring.len() as u64, captured, "every frame stored");
+        // After the first bunch, frames are 40 ms apart as the source meant.
+        let mut f = input.ring.oldest().unwrap();
+        let mut gaps = Vec::new();
+        while let Some(next) = input.ring.step_from(f.pts_us, 1).filter(|n| n.pts_us > f.pts_us) {
+            gaps.push(next.pts_us - f.pts_us);
+            f = next;
+        }
+        assert!(gaps.len() >= 29, "{} gaps", gaps.len());
+        // (Within 1 ms: the test's own sleeps wake up a little late.)
+        for (i, g) in gaps.iter().enumerate().skip(5) {
+            assert!((39_000..=41_000).contains(g), "gap {i} is {g} µs: {gaps:?}");
+        }
+    }
+
+    #[test]
+    fn timing_spaces_bunches_evenly_and_never_runs_ahead_of_arrival() {
+        let mut t = Timing { last_pts: i64::MIN / 2, last_rate: i64::MIN / 2, ..Default::default() };
+        let mut d = Decimator::new(60.0);
+        let mut out = Vec::new();
+        // Source time 1000 s, frames 40 ms apart, five at a time every 200 ms.
+        for i in 0..50i64 {
+            let arrival = 5_000_000 + (i / 5 + 1) * 200_000;
+            let (pts, rate) = t.next(arrival, Some(1_000_000_000 + i * 40_000));
+            // (Up to a few µs: frames arriving together are kept apart by 1 µs.)
+            assert!(pts <= arrival + 4, "frame {i} lies after its arrival");
+            assert!(d.admit(rate), "frame {i} thinned");
+            out.push((pts, rate));
+        }
+        for w in out[5..].windows(2) {
+            assert_eq!(w[1].0 - w[0].0, 40_000);
+        }
+        for w in out.windows(2) {
+            assert_eq!(w[1].1 - w[0].1, 40_000, "rate time even from the start");
+        }
+    }
+
+    #[test]
+    fn timing_starts_again_after_a_jump_or_drift() {
+        let mut t = Timing { last_pts: i64::MIN / 2, last_rate: i64::MIN / 2, ..Default::default() };
+        let (a, _) = t.next(10_000_000, Some(500));
+        assert_eq!(a, 10_000_000);
+        // The sender restarted: its clock went back to zero.
+        let (b, _) = t.next(10_040_000, Some(0));
+        assert_eq!(b, 10_040_000, "anchored to arrival again");
+        // A jump forward by a minute.
+        let (c, _) = t.next(10_080_000, Some(60_000_000));
+        assert_eq!(c, 10_080_000);
+        // A sender clock that runs slow falls behind; past 0.5 s it's reset.
+        let mut last = c;
+        for i in 1..=40i64 {
+            let arrival = 10_080_000 + i * 40_000;
+            let (p, _) = t.next(arrival, Some(60_000_000 + i * 20_000));
+            assert!(p > last && p <= arrival);
+            assert!(arrival - p <= MAX_LAG_US, "frame {i} {} µs behind", arrival - p);
+            last = p;
+        }
+        // Sources without their own times use the arrival time.
+        let (e, r) = t.next(20_000_000, None);
+        assert_eq!((e, r), (20_000_000, 20_000_000));
     }
 
     /// A source that panics on every 20th frame.

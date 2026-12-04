@@ -13,6 +13,10 @@ pub struct RawFrame<'a> {
     pub sender_ts: Option<i64>,
     /// Pixel format name for display, e.g. "UYVY".
     pub format: &'a str,
+    /// When the source meant this frame to be shown, on its own clock (µs),
+    /// for sources that deliver frames in bunches (network streams). The
+    /// recorder maps it onto the shared clock; `None` = time of arrival.
+    pub source_pts_us: Option<i64>,
 }
 
 pub enum CaptureStatus {
@@ -79,7 +83,7 @@ impl Source for NdiSource {
                         let (n, d) = f.frame_rate();
                         let fps = if d > 0 { n as f64 / d as f64 } else { 0.0 };
                         let fourcc = f.fourcc_str();
-                        sink(RawFrame { frame, fps, sender_ts: f.timestamp(), format: &fourcc });
+                        sink(RawFrame { frame, fps, sender_ts: f.timestamp(), format: &fourcc, source_pts_us: None });
                         CaptureStatus::Frame
                     }
                 }
@@ -175,7 +179,7 @@ impl Source for DeviceSource {
                     let w = f.width & !1;
                     UyvyFrame { width: w, height: f.height, stride: w * 2, data: &self.uyvy }
                 };
-                sink(RawFrame { frame, fps: self.fps, sender_ts: None, format: &self.format });
+                sink(RawFrame { frame, fps: self.fps, sender_ts: None, format: &self.format, source_pts_us: None });
                 dev.recycle(f);
                 CaptureStatus::Frame
             }
@@ -197,19 +201,42 @@ impl Source for DeviceSource {
 /// A network stream (RTSP, SRT, RTMP). Connects and reconnects on its own
 /// thread; until pictures arrive the status says why not.
 pub struct StreamSource {
+    url: String,
     stream: stream::Stream,
+    /// Opens the stream (again); replaceable in tests.
+    open: fn(&str) -> stream::Stream,
+    /// After the stream's thread ended: when to open a new one.
+    reopen_at: Option<Instant>,
+    /// Drops counted by streams that ended.
+    dropped_before: u64,
     format: String,
     fps: f64,
 }
 
 impl StreamSource {
     pub fn new(url: &str) -> Self {
-        StreamSource { stream: stream::Stream::open(url), format: String::new(), fps: 0.0 }
+        Self::with_opener(url, stream::Stream::open)
+    }
+
+    fn with_opener(url: &str, open: fn(&str) -> stream::Stream) -> Self {
+        StreamSource { url: url.to_owned(), stream: open(url), open, reopen_at: None, dropped_before: 0, format: String::new(), fps: 0.0 }
     }
 }
 
 impl Source for StreamSource {
     fn capture(&mut self, timeout: Duration, sink: &mut dyn FnMut(RawFrame<'_>)) -> CaptureStatus {
+        // A stream whose thread ended delivers nothing more: open a new one
+        // after the usual retry pause.
+        if let Some(at) = self.reopen_at {
+            let now = Instant::now();
+            if now < at {
+                std::thread::sleep((at - now).min(timeout));
+                return CaptureStatus::Timeout;
+            }
+            self.dropped_before += self.stream.dropped();
+            self.stream = (self.open)(&self.url);
+            self.reopen_at = None;
+        }
         match self.stream.next(timeout) {
             stream::Next::Frame(f) => {
                 if self.format.is_empty() {
@@ -217,7 +244,7 @@ impl Source for StreamSource {
                     (self.format, self.fps) = (info.format, info.fps);
                 }
                 let frame = UyvyFrame { width: f.width, height: f.height, stride: f.width * 2, data: &f.data };
-                sink(RawFrame { frame, fps: self.fps, sender_ts: None, format: &self.format });
+                sink(RawFrame { frame, fps: self.fps, sender_ts: None, format: &self.format, source_pts_us: f.pts_us });
                 self.stream.recycle(f);
                 CaptureStatus::Frame
             }
@@ -227,11 +254,16 @@ impl Source for StreamSource {
                 self.format.clear();
                 CaptureStatus::Status(why)
             }
+            stream::Next::Ended => {
+                self.format.clear();
+                self.reopen_at = Some(Instant::now() + stream::RETRY);
+                CaptureStatus::Status("stream error: the receiver stopped, starting it again".into())
+            }
         }
     }
 
     fn dropped(&self) -> u64 {
-        self.stream.dropped()
+        self.dropped_before + self.stream.dropped()
     }
 }
 
@@ -271,6 +303,7 @@ impl Source for SyntheticSource {
             fps: self.fps as f64,
             sender_ts: Some(wall_ms as i64 * 10_000),
             format: "UYVY synthetic",
+            source_pts_us: None,
         });
         CaptureStatus::Frame
     }
@@ -279,6 +312,32 @@ impl Source for SyntheticSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stream receiver that stops (its thread ended) is opened again after
+    /// the retry pause, and the new one records.
+    #[test]
+    fn a_stream_whose_receiver_stopped_is_opened_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static OPENS: AtomicUsize = AtomicUsize::new(0);
+        fn open(_: &str) -> stream::Stream {
+            OPENS.fetch_add(1, Ordering::Relaxed);
+            stream::Stream::fake(3)
+        }
+        let mut src = StreamSource::with_opener("rtsp://test", open);
+        let mut frames = Vec::new();
+        let mut ended = 0;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while frames.len() < 6 && Instant::now() < deadline {
+            match src.capture(Duration::from_millis(200), &mut |f| frames.push(f.source_pts_us)) {
+                CaptureStatus::Status(s) if s.contains("receiver stopped") => ended += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(frames.len(), 6, "frames from both receivers");
+        assert_eq!(frames[3], Some(0), "the second receiver starts again: {frames:?}");
+        assert!(ended >= 1);
+        assert_eq!(OPENS.load(Ordering::Relaxed), 2);
+    }
 
     /// OBS (DistroAV) sends BGRA; the NDI source must record it as UYVY.
     #[test]

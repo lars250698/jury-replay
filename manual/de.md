@@ -298,7 +298,9 @@ Diese Einstellungen wirken sofort, ohne die Aufnahme neu zu starten.
 Zum Prüfen und zur Fehlersuche: NDI-Version, Speicher- und CPU-Last,
 Bildschirmrate, wo Einstellungsdatei und Protokolldatei liegen, und pro
 Kamera Bildrate, verworfene Bilder, Pufferfüllung, Signalverluste und
-Neustarts. **Protokollordner zeigen** öffnet den Ordner mit den
+Neustarts. *Ausgedünnt* zählt Bilder, die mit Absicht ausgelassen werden,
+weil die Kamera schneller sendet, als die App aufnimmt (60 Bilder pro
+Sekunde); das ist kein Fehler. **Protokollordner zeigen** öffnet den Ordner mit den
 Protokolldateien. *Updates* zeigt, ob eine neuere Version verfügbar ist
 (siehe *Aktualisieren*).
 
