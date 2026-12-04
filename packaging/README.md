@@ -165,7 +165,9 @@ notices (below) is what the LGPL asks for static linking.
   the computer.
 - **Windows:** `packaging/vcpkg-ffmpeg.ps1` builds FFmpeg and SRT (with
   OpenSSL) with vcpkg as static libraries (`x64-windows-static-md`). CI caches
-  vcpkg's packages; the first run takes a while.
+  vcpkg's built packages (`.github/actions/windows-ffmpeg`): a build takes
+  20–30 minutes, so only the first run after vcpkg or the runner's compiler
+  changes builds; later ones restore in about a minute.
 - The feature `bundled-ffmpeg` (crates/app) links this static FFmpeg; the
   installers are built with it. Without it the app links the FFmpeg that
   pkg-config finds as a library, which is fine for development (Homebrew's

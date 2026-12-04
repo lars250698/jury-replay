@@ -67,24 +67,10 @@ jobs:
           echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
       # FFmpeg for network streams, linked statically (packaging/README.md,
       # "FFmpeg"). vcpkg's built packages are cached between runs.
-      - name: vcpkg version (Windows)
-        id: vcpkg
-        if: runner.os == 'Windows'
-        shell: bash
-        run: echo "commit=$(git -C "$VCPKG_INSTALLATION_ROOT" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        if: runner.os == 'Windows'
-        with:
-          path: ${{ runner.temp }}/vcpkg-cache
-          key: vcpkg-ffmpeg-${{ hashFiles('packaging/vcpkg-ffmpeg.ps1') }}-${{ steps.vcpkg.outputs.commit }}
       - name: FFmpeg (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 90
-        env:
-          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-cache
-        run: |
-          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
-          packaging/vcpkg-ffmpeg.ps1
+        uses: ./.github/actions/windows-ffmpeg
       - name: Clippy
         run: cargo clippy --workspace --all-targets --release ${{ runner.os == 'Windows' && '--features app/bundled-ffmpeg' || '' }} -- -D warnings
       # NDI isn't installed on the runners; the NDI loopback test skips itself.
@@ -147,24 +133,10 @@ jobs:
           key: ffmpeg-macos-${{ hashFiles('packaging/build-ffmpeg.sh') }}
       # FFmpeg for network streams, linked statically (packaging/README.md,
       # "FFmpeg"). vcpkg's built packages are cached between runs.
-      - name: vcpkg version (Windows)
-        id: vcpkg
-        if: runner.os == 'Windows'
-        shell: bash
-        run: echo "commit=$(git -C "$VCPKG_INSTALLATION_ROOT" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        if: runner.os == 'Windows'
-        with:
-          path: ${{ runner.temp }}/vcpkg-cache
-          key: vcpkg-ffmpeg-${{ hashFiles('packaging/vcpkg-ffmpeg.ps1') }}-${{ steps.vcpkg.outputs.commit }}
       - name: FFmpeg (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 90
-        env:
-          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-cache
-        run: |
-          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
-          packaging/vcpkg-ffmpeg.ps1
+        uses: ./.github/actions/windows-ffmpeg
       # UPDATE_SIGNING_KEY signs the update files (packaging/README.md,
       # "Updates"). Only these steps see it; without it there are no updates.
       - name: Package (macOS)
