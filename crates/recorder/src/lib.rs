@@ -589,7 +589,11 @@ mod tests {
 
     #[test]
     fn records_synthetic_inputs_into_rings() {
-        let cfg = RecorderConfig { window: Duration::from_secs(2), ..Default::default() };
+        // A window longer than the test runs, so no frame ages out and the
+        // counts only grow: with 2 s a busy CI machine that delivered fewer
+        // than ~13 fps held about 25 frames, reached 25 during the wait and
+        // had 23 again at the checks below.
+        let cfg = RecorderConfig { window: Duration::from_secs(30), ..Default::default() };
         let inputs = (1..=2)
             .map(|cam| InputConfig {
                 label: format!("cam {cam}"),
@@ -615,6 +619,7 @@ mod tests {
             assert!(st.frames >= 25, "only {} frames", st.frames);
             assert!(st.span() >= Duration::from_millis(700), "span {:?}", st.span());
             assert_eq!(st.rejected_not_monotonic, 0);
+            assert_eq!((st.evicted_by_space, st.evicted_by_time), (0, 0), "nothing may be evicted");
             ring.check_invariants();
             // Middle frame decodes to the right size.
             let mid = (st.oldest_pts_us.unwrap() + st.newest_pts_us.unwrap()) / 2;
