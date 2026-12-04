@@ -327,7 +327,7 @@ impl Worker {
             *i = Info { format, fps };
         }
 
-        let mut to_uyvy = ToUyvy::default();
+        let mut to_uyvy = ToUyvy::new(decoder.id() == ff::codec::Id::MJPEG);
         let mut decoded = ff::frame::Video::empty();
         let mut uyvy = ff::frame::Video::empty();
         let mut got_picture = false;
@@ -350,7 +350,7 @@ impl Worker {
                 continue;
             }
             while decoder.receive_frame(&mut decoded).is_ok() {
-                match to_uyvy.run(&decoded, &mut uyvy) {
+                match to_uyvy.run(&mut decoded, &mut uyvy) {
                     Ok(Some((w, h))) => {
                         got_picture = true;
                         let pts = decoded.timestamp().and_then(|t| to_us(t, time_base));
@@ -429,96 +429,106 @@ fn protocol(url: &str) -> &'static str {
 }
 
 /// Converts decoded pictures to UYVY, BT.709 video range as the display
-/// expects, keeping a scaler for the current format, size and range.
+/// expects: range and colour matrix both.
 #[derive(Default)]
 struct ToUyvy {
     scaler: Option<Scaler>,
+    /// The stream is MJPEG, whose pictures are BT.601 unless they say.
+    mjpeg: bool,
+    /// Format and size of the last picture converted, if any.
+    converted: Option<(ff::format::Pixel, u32, u32)>,
 }
 
 impl ToUyvy {
+    fn new(mjpeg: bool) -> Self {
+        ToUyvy { mjpeg, ..Default::default() }
+    }
+
     /// `Ok(None)` skips a picture that can't be shown (too small, or one
     /// conversion failed); `Err` says why no picture can be converted.
-    fn run(&mut self, decoded: &ff::frame::Video, out: &mut ff::frame::Video) -> Result<Option<(usize, usize)>, String> {
+    /// Fills in the picture's colour space where the stream didn't say.
+    fn run(&mut self, decoded: &mut ff::frame::Video, out: &mut ff::frame::Video) -> Result<Option<(usize, usize)>, String> {
+        use ff::util::color::{Range, Space};
         let (w, h, fmt) = (decoded.width(), decoded.height(), decoded.format());
         if w < 2 || h == 0 {
             return Ok(None);
         }
-        let full = decoded.color_range() == ff::util::color::Range::JPEG;
-        let key = (fmt, w, h, full);
-        if self.scaler.as_ref().is_none_or(|s| s.key != key) {
-            self.scaler = None;
-            self.scaler = Some(Scaler::new(key).ok_or_else(|| format!("can't convert the picture ({fmt:?})"))?);
+        if matches!(decoded.color_space(), Space::Unspecified | Space::Reserved) {
+            decoded.set_color_space(source_space(self.mjpeg, h));
+        }
+        if self.scaler.is_none() {
+            self.scaler = Some(Scaler::new().ok_or("can't convert the picture")?);
         }
         let Some(s) = self.scaler.as_mut() else { return Ok(None) };
         let ow = w & !1;
         if out.format() != ff::format::Pixel::UYVY422 || out.width() != ow || out.height() != h {
             *out = ff::frame::Video::new(ff::format::Pixel::UYVY422, ow, h);
         }
-        Ok(s.run(decoded, out).then_some((ow as usize, h as usize)))
+        out.set_color_range(Range::MPEG);
+        out.set_color_space(Space::BT709);
+        // Only the matrix changes: converting the primaries as well would
+        // map the gamut through linear light, which costs precision and is
+        // not what the display does with any other source.
+        out.set_color_primaries(decoded.color_primaries());
+        out.set_color_transfer_characteristic(decoded.color_transfer_characteristic());
+        let key = (fmt, w, h);
+        if s.run(decoded, out) {
+            self.converted = Some(key);
+            Ok(Some((ow as usize, h as usize)))
+        } else if self.converted != Some(key) {
+            // Not even the first picture of this kind: it never will be.
+            Err(format!("can't convert the picture ({fmt:?})"))
+        } else {
+            Ok(None)
+        }
     }
 }
 
-/// An FFmpeg scaler to UYVY (video range) for one source format, size and
-/// range. Built by hand rather than with ffmpeg-next's: the source range must
-/// be set before the scaler is set up (changing it afterwards does nothing in
-/// FFmpeg 9 for YUV to YUV). FFmpeg knows the range by itself only for the
-/// "yuvj" formats, which it is phasing out and which 10-bit video never had;
-/// full-range cameras would otherwise look too contrasty.
+/// The colour space of pictures that don't say: BT.601 for standard
+/// definition and MJPEG (JPEG's own), BT.709 for HD.
+fn source_space(mjpeg: bool, height: u32) -> ff::util::color::Space {
+    use ff::util::color::Space;
+    if mjpeg || height <= 576 { Space::SMPTE170M } else { Space::BT709 }
+}
+
+/// An FFmpeg scaler to UYVY. It takes everything from the frames
+/// themselves: format, size, range and colour space, and converts both range
+/// and colour matrix (`sws_scale_frame`). The older `sws_scale` converts
+/// neither between YUV formats in FFmpeg 9 unless the range is set before
+/// setting up, and never the matrix, so BT.601 pictures looked off and
+/// full-range cameras too contrasty.
 struct Scaler {
     ctx: *mut ff::ffi::SwsContext,
-    key: (ff::format::Pixel, u32, u32, bool),
 }
 
 // SAFETY: the context is used by one thread at a time (owned, &mut to run).
 unsafe impl Send for Scaler {}
 
 impl Scaler {
-    fn new(key: (ff::format::Pixel, u32, u32, bool)) -> Option<Self> {
-        let (fmt, w, h, full) = key;
-        // SAFETY: a fresh context gets its options and is set up once; it is
-        // freed if anything fails, and by Drop otherwise.
+    fn new() -> Option<Self> {
+        // SAFETY: a fresh context, freed if setting its option fails, and by
+        // Drop otherwise.
         unsafe {
             let ctx = ff::ffi::sws_alloc_context();
             if ctx.is_null() {
                 return None;
             }
-            let set = |name: &std::ffi::CStr, v: i64| ff::ffi::av_opt_set_int(ctx.cast(), name.as_ptr(), v, 0) >= 0;
-            let uyvy = ff::ffi::AVPixelFormat::from(ff::format::Pixel::UYVY422) as i64;
-            let ok = set(c"srcw", w as i64)
-                && set(c"srch", h as i64)
-                && set(c"src_format", ff::ffi::AVPixelFormat::from(fmt) as i64)
-                && set(c"dstw", (w & !1) as i64)
-                && set(c"dsth", h as i64)
-                && set(c"dst_format", uyvy)
-                && set(c"sws_flags", ff::software::scaling::Flags::POINT.bits() as i64)
-                && set(c"src_range", full as i64)
-                && set(c"dst_range", 0)
-                && ff::ffi::sws_init_context(ctx, std::ptr::null_mut(), std::ptr::null_mut()) >= 0;
-            if !ok {
+            // No scaling happens (only chroma resampling): the quickest way.
+            let flags = ff::software::scaling::Flags::POINT.bits() as i64;
+            if ff::ffi::av_opt_set_int(ctx.cast(), c"sws_flags".as_ptr(), flags, 0) < 0 {
                 ff::ffi::sws_freeContext(ctx);
                 return None;
             }
-            Some(Scaler { ctx, key })
+            Some(Scaler { ctx })
         }
     }
 
-    /// Converts `src` (of this scaler's format and size) into `dst` (UYVY,
-    /// allocated for the output size). False if FFmpeg refused.
+    /// Converts `src` into `dst` (UYVY, allocated, with its range and colour
+    /// space set). False if FFmpeg refused.
     fn run(&mut self, src: &ff::frame::Video, dst: &mut ff::frame::Video) -> bool {
-        // SAFETY: both frames are allocated for the sizes the scaler was set
-        // up with (checked by the key and the caller); FFmpeg only reads src.
-        unsafe {
-            let (s, d) = (src.as_ptr(), dst.as_mut_ptr());
-            ff::ffi::sws_scale(
-                self.ctx,
-                (*s).data.as_ptr() as *const *const u8,
-                (*s).linesize.as_ptr(),
-                0,
-                self.key.2 as i32,
-                (*d).data.as_ptr(),
-                (*d).linesize.as_ptr(),
-            ) > 0
-        }
+        // SAFETY: both frames are valid and allocated; FFmpeg only reads src
+        // and writes into dst's existing buffers.
+        unsafe { ff::ffi::sws_scale_frame(self.ctx, dst.as_mut_ptr(), src.as_ptr()) >= 0 }
     }
 }
 
@@ -587,6 +597,10 @@ mod tests {
         let (w, h) = (16, 2);
         let mut f = ff::frame::Video::new(fmt, w, h);
         f.set_color_range(range);
+        // Range only: a picture this small counts as SD, BT.601, otherwise.
+        // (FFmpeg's BT.601 to BT.709 for 10-bit loses about 2 of 219 steps
+        // at white; 10-bit streams come from HD cameras, which are BT.709.)
+        f.set_color_space(ff::util::color::Space::BT709);
         let ten_bit = fmt == ff::format::Pixel::YUV420P10LE;
         let mid = if ten_bit { 512 } else { 128 };
         for plane in 0..3 {
@@ -621,7 +635,7 @@ mod tests {
         ] {
             let mut to_uyvy = ToUyvy::default();
             let mut out = ff::frame::Video::empty();
-            let size = to_uyvy.run(&black_white(fmt, range, levels), &mut out).unwrap();
+            let size = to_uyvy.run(&mut black_white(fmt, range, levels), &mut out).unwrap();
             assert_eq!(size, Some((16, 2)));
             let row = out.data(0);
             // UYVY: U Y V Y; first pair black, last pair white.
@@ -629,6 +643,39 @@ mod tests {
             let near = |a: &[u8], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 1);
             assert!(near(black, [128, 16, 128, 16]), "{fmt:?} {range:?}: black is {black:?}");
             assert!(near(white, [128, 235, 128, 235]), "{fmt:?} {range:?}: white is {white:?}");
+        }
+    }
+
+    /// A flat colour in `space`, limited range.
+    fn flat(space: ff::util::color::Space, height: u32, yuv: [u8; 3]) -> ff::frame::Video {
+        let mut f = ff::frame::Video::new(ff::format::Pixel::YUV420P, 16, height);
+        f.set_color_range(ff::util::color::Range::MPEG);
+        f.set_color_space(space);
+        for (p, v) in yuv.into_iter().enumerate() {
+            f.data_mut(p).fill(v);
+        }
+        f
+    }
+
+    #[test]
+    fn bt601_pictures_get_bt709_colours() {
+        use ff::util::color::Space as S;
+        ff::init().unwrap();
+        // Red: Y U V in BT.601 is 81 90 240, in BT.709 63 102 240.
+        let (red601, red709) = ([81, 90, 240], [63u8, 102, 240]);
+        for (mjpeg, space, height, src, want, what) in [
+            (false, S::SMPTE170M, 2, red601, red709, "BT.601 by label"),
+            (false, S::BT470BG, 1080, red601, red709, "BT.601 (PAL) by label"),
+            (false, S::BT709, 2, red709, red709, "BT.709 stays"),
+            (false, S::Unspecified, 576, red601, red709, "SD without a label"),
+            (true, S::Unspecified, 1080, red601, red709, "MJPEG without a label"),
+            (false, S::Unspecified, 1080, red709, red709, "HD without a label"),
+        ] {
+            let mut out = ff::frame::Video::empty();
+            ToUyvy::new(mjpeg).run(&mut flat(space, height, src), &mut out).unwrap();
+            let px = &out.data(0)[0..4]; // U Y V Y
+            let got = [px[1], px[0], px[2]];
+            assert!(got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 2), "{what}: {got:?}, want {want:?}");
         }
     }
 
@@ -721,3 +768,4 @@ mod tests {
         assert!(t1.elapsed() < Duration::from_secs(1), "dropping took {:?}", t1.elapsed());
     }
 }
+
