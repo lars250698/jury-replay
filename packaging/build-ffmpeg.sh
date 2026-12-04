@@ -1,8 +1,10 @@
 #!/bin/sh
 # Builds the FFmpeg libraries Jury Replay links into the macOS app for
-# network streams (RTSP, SRT, RTMP): FFmpeg with only what receiving and
-# decoding those needs, plus libsrt (SRT) and mbedTLS (encryption for SRT,
-# rtmps:// and rtsps://). Static libraries, so the app carries no extra
+# network streams (RTSP, SRT, RTMP): all of FFmpeg's own decoders, demuxers,
+# parsers and protocols, as in the Windows build, so whatever a camera or
+# encoder sends plays on both; no encoders or muxers, since the app only
+# receives. Plus libsrt (SRT) and mbedTLS (encryption for SRT, rtmps:// and
+# rtsps://). Static libraries, so the app carries no extra
 # dylibs. LGPL (v3, because of mbedTLS's Apache licence); no GPL parts.
 #
 #   packaging/build-ffmpeg.sh [PREFIX]        (default: target/ffmpeg)
@@ -26,7 +28,7 @@ SRT_SHA=017cd1e437ef2073a4dd10ddf7b55e86bc3d6ebac0393d13bd22f6a57055d32b
 MBEDTLS=3.6.8
 MBEDTLS_SHA=bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
 # Change when the configuration below changes, to force a rebuild.
-RECIPE="ffmpeg-$FFMPEG srt-$SRT mbedtls-$MBEDTLS r3"
+RECIPE="ffmpeg-$FFMPEG srt-$SRT mbedtls-$MBEDTLS r4"
 
 prefix=${1:-target/ffmpeg}
 mkdir -p "$prefix"
@@ -79,14 +81,10 @@ echo "== FFmpeg $FFMPEG"
         --enable-static --disable-shared --disable-programs --disable-doc \
         --disable-autodetect --enable-pthreads \
         --enable-version3 --disable-gpl --disable-nonfree \
-        --disable-everything --disable-avdevice --disable-avfilter --disable-swresample \
+        --disable-avdevice --disable-avfilter --disable-swresample \
+        --disable-encoders --disable-muxers \
         --enable-avcodec --enable-avformat --enable-swscale --enable-network \
-        --enable-libsrt --enable-mbedtls \
-        --enable-protocol=tcp,udp,rtp,libsrt,rtmp,rtmps,tls \
-        --enable-demuxer=rtsp,sdp,rtp,flv,live_flv,mpegts,h264,hevc \
-        --enable-decoder=h264,hevc,mjpeg,mpeg2video,mpeg4 \
-        --enable-parser=h264,hevc,mjpeg,mpegvideo,mpeg4video \
-        --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb >"$work/configure.log" ||
+        --enable-libsrt --enable-mbedtls >"$work/configure.log" ||
         { tail -30 "$work/configure.log" ffbuild/config.log >&2; exit 1; }
     make -j "$jobs" >/dev/null
     make install >/dev/null
