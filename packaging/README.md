@@ -5,7 +5,9 @@ nothing else has to be installed (see *NDI inside the installers*).
 
 ## Automatic (GitHub Actions)
 
-Every push runs clippy and the tests on macOS and Windows. A push to `main`
+Every pull request (each push to it), every push to `main` and every version
+tag runs clippy and the tests on macOS and Windows. A branch without a pull
+request isn't checked; *Run workflow* on the Actions tab checks it. A push to `main`
 (or *Run workflow* on the Actions tab) also builds both installers; download
 them from the run's **Artifacts**:
 

@@ -1,11 +1,15 @@
 name: CI
 
-# Every push: clippy and tests on macOS and Windows.
+# Pull requests, pushes to main and tags: clippy and tests on macOS and
+# Windows. Other branches are checked once they have a pull request (or with
+# "Run workflow"): running on their pushes too checked every commit twice.
 # Push to main or "Run workflow": also the installers, as run artifacts.
 # Push a tag vX.Y.Z (matching the version in Cargo.toml): also a draft
 # GitHub Release with both installers attached (see packaging/README.md).
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
