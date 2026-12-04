@@ -75,7 +75,7 @@ impl Default for RecorderConfig {
             // Measured ~0.11 B/px (q85, 4:2:0, noisy 1080p); margin for real cameras.
             bytes_per_pixel: 0.15,
             // 1080p60 for 60 s needs ~1.9 GB; this leaves room for longer windows.
-            max_bytes_per_input: 4 << 30,
+            max_bytes_per_input: MAX_BYTES_PER_INPUT,
             max_fps: 60.0,
             // Up to 4096×2304 (covers UHD); the venue uses 1080p.
             max_pixels: 4096 * 2304,
@@ -123,7 +123,8 @@ pub struct InputStats {
     pub last_frame_us: AtomicI64,
     /// e.g. "1920x1080 UYVY 50/1", or a status like "connecting".
     pub format: Mutex<String>,
-    /// Times a capture or encoder thread restarted after a panic.
+    /// Times a capture or encoder thread restarted after a panic, or the
+    /// JPEG encoder couldn't be created (then it is tried again).
     pub restarts: AtomicU64,
     /// Times the ring was enlarged because footage didn't fit the window.
     pub buffer_grown: AtomicU64,
@@ -207,6 +208,28 @@ pub fn process_cpu_time() -> Option<Duration> {
         }
     }
     None
+}
+
+/// Largest buffer one input may have, whatever the computer.
+pub const MAX_BYTES_PER_INPUT: usize = 4 << 30;
+/// The smallest per-input limit, even on a computer short of memory.
+const MIN_BYTES_PER_INPUT: usize = 256 << 20;
+/// Kept free for the system, this program and anything else running.
+const RESERVED_BYTES: u64 = 2 << 30;
+
+/// How large one input's buffer may grow on a computer with `ram` bytes
+/// installed (`None` = unknown) and `inputs` running inputs, each with a
+/// decode cache of `cache_bytes`.
+///
+/// Buffers get 70 % of the memory less a fixed reserve and the caches,
+/// shared by the inputs plus one: growing a buffer holds the old and the new
+/// one at the same time for a moment.
+pub fn buffer_limit_per_input(ram: Option<u64>, inputs: usize, cache_bytes: usize) -> usize {
+    let Some(ram) = ram else { return MAX_BYTES_PER_INPUT };
+    let n = inputs.max(1) as u64;
+    let budget = (ram / 10 * 7).saturating_sub(RESERVED_BYTES).saturating_sub(n * cache_bytes as u64);
+    let share = (budget / (n + 1)).min(usize::MAX as u64) as usize;
+    share.clamp(MIN_BYTES_PER_INPUT, MAX_BYTES_PER_INPUT)
 }
 
 /// Installed RAM in bytes.
@@ -524,14 +547,45 @@ fn run_capture(source: &mut dyn Source, cx: &CaptureCx) {
 
 /// How often the encoder evicts old footage while no frames arrive.
 const EXPIRE_EVERY: Duration = Duration::from_millis(500);
+/// Pause before trying again to create a JPEG encoder that failed.
+const ENCODER_RETRY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 2000 });
 
 /// Encoder loop: queue → JPEG → ring. Returns when the capture side is gone.
 fn run_encoder(rx: &ChanRx<Queued>, ring: &Ring, stats: &InputStats, cfg: &RecorderConfig) {
-    let mut enc = match Encoder::new(cfg.jpeg_quality, cfg.subsampling) {
-        Ok(e) => e,
-        Err(e) => {
-            *stats.format.lock() = format!("encoder error: {e}");
-            return;
+    run_encoder_with(rx, ring, stats, cfg, &mut || Encoder::new(cfg.jpeg_quality, cfg.subsampling));
+}
+
+fn run_encoder_with(
+    rx: &ChanRx<Queued>,
+    ring: &Ring,
+    stats: &InputStats,
+    cfg: &RecorderConfig,
+    new_encoder: &mut dyn FnMut() -> codec::Result<Encoder>,
+) {
+    // Without an encoder nothing is recorded: try again until it works,
+    // keeping the error visible and old footage expiring meanwhile.
+    let mut failed = false;
+    let mut enc = loop {
+        match new_encoder() {
+            Ok(e) => break e,
+            Err(e) => {
+                // Shown and logged like a restart, once; each try is counted.
+                if !failed {
+                    stats.restarts.fetch_add(1, Ordering::Relaxed);
+                    failed = true;
+                }
+                stats.encode_errors.fetch_add(1, Ordering::Relaxed);
+                *stats.last_error.lock() = Some(format!("encoder error: {e}"));
+                let until = Instant::now() + ENCODER_RETRY;
+                while Instant::now() < until {
+                    match rx.recv_timeout(EXPIRE_EVERY) {
+                        Ok(_) => {} // dropped: there is no encoder yet
+                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
+                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
+                    }
+                    ring.expire(clock::now_us());
+                }
+            }
         }
     };
     let mut jpeg = Vec::new();
@@ -737,6 +791,29 @@ mod tests {
     }
 
     #[test]
+    fn buffer_limit_follows_the_installed_memory() {
+        const GB: u64 = 1 << 30;
+        let cache = 160 << 20;
+        let limit = |ram: Option<u64>, n| buffer_limit_per_input(ram, n, cache) as f64 / GB as f64;
+        assert_eq!(limit(None, 4), 4.0, "unknown memory: the fixed limit");
+        assert_eq!(limit(Some(128 * GB), 2), 4.0, "never more than 4 GB");
+        // 16 GB, 4 cameras: (11.2 - 2 - 0.625) / 5 ≈ 1.7 GB each.
+        assert!((1.6..1.8).contains(&limit(Some(16 * GB), 4)), "{}", limit(Some(16 * GB), 4));
+        // More cameras share the same memory.
+        assert!(limit(Some(16 * GB), 4) < limit(Some(16 * GB), 2));
+        // All buffers at their limit, one growing, plus the caches still
+        // leave the reserve and 30 % free.
+        for ram in [8, 16, 32] {
+            for n in 1..=4u64 {
+                let each = buffer_limit_per_input(Some(ram * GB), n as usize, cache) as u64;
+                let peak = each * (n + 1) + n * cache as u64;
+                assert!(peak <= ram * GB / 10 * 7 - RESERVED_BYTES, "{ram} GB, {n} inputs");
+            }
+        }
+        assert_eq!(limit(Some(2 * GB), 4), 0.25, "short of memory: the floor");
+    }
+
+    #[test]
     fn sizing_fps_limits() {
         assert_eq!(sizing_fps(30.0, 29.9, 60.0), 30.0);
         assert_eq!(sizing_fps(30.0, 32.5, 60.0), 30.0, "small measurement noise ignored");
@@ -866,6 +943,32 @@ mod tests {
         // Sources without their own times use the arrival time.
         let (e, r) = t.next(20_000_000, None);
         assert_eq!((e, r), (20_000_000, 20_000_000));
+    }
+
+    #[test]
+    fn an_encoder_that_fails_to_start_is_tried_again() {
+        let cfg = RecorderConfig { window: Duration::from_secs(30), ..Default::default() };
+        let (ring, stats) = (Ring::new(cfg.window), InputStats::default());
+        let (tx, rx) = bounded::<Queued>(8);
+        let feeder = std::thread::spawn(move || {
+            for i in 0..40i64 {
+                let pts = clock::now_us();
+                let frame = Arc::new(LiveFrame { pts_us: pts, width: 16, height: 16, uyvy: vec![128; 512], fps: 25.0, sender_ts: None });
+                let _ = tx.send(Queued { frame, rate_us: pts + i });
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        });
+        let mut tries = 0;
+        run_encoder_with(&rx, &ring, &stats, &cfg, &mut || {
+            tries += 1;
+            if tries <= 2 { Err(codec::CodecError::InvalidFrame("test failure")) } else { Encoder::new(85, Subsampling::S422) }
+        });
+        feeder.join().unwrap();
+        assert_eq!(tries, 3);
+        assert_eq!(stats.encode_errors.load(Ordering::Relaxed), 2);
+        assert_eq!(stats.restarts.load(Ordering::Relaxed), 1, "shown once");
+        assert!(stats.last_error.lock().as_deref().unwrap_or("").starts_with("encoder error"));
+        assert!(stats.encoded.load(Ordering::Relaxed) > 5, "records once the encoder works");
     }
 
     /// A source that panics on every 20th frame.

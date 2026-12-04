@@ -650,6 +650,7 @@ impl Setup {
 
     fn buffer_tab(&mut self, ui: &mut egui::Ui, cx: &Context<'_>) {
         let b = &mut self.draft.buffer;
+        let draft_inputs = self.draft.inputs.iter().filter(|s| s.enabled && !s.source.is_empty()).count();
         egui::Grid::new("buffer").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
             ui.label(tr("Buffer length"));
             ui.add(egui::DragValue::new(&mut b.seconds).range(SECONDS_RANGE).suffix(" s").speed(1.0));
@@ -663,7 +664,8 @@ impl Setup {
         ui.label(RichText::new(tr("Memory estimate")).strong());
         let window = Duration::from_secs_f64(b.seconds) + playback::BUFFER_HEADROOM;
         // The figures recording and playback really use (see pipeline.rs).
-        let rec = recorder::RecorderConfig::default();
+        let rec = crate::pipeline::recorder_config(&self.draft, draft_inputs);
+        let mut limited = false;
         let cache_mb = playback::EngineConfig::default().cache_bytes_per_input as f64 / 1_048_576.0;
         let mut total = 0.0;
         egui::Grid::new("ram").num_columns(3).spacing([16.0, 4.0]).striped(true).show(ui, |ui| {
@@ -682,7 +684,9 @@ impl Setup {
                     .and_then(|c| cx.health.inputs.get(c))
                     .and_then(|hl| hl.size.map(|(w, h)| (w, h, if hl.sized_fps > 0.0 { hl.sized_fps } else { 30.0 }, true)))
                     .unwrap_or((1920, 1080, 30.0, false));
-                let cap = buffer::capacity_for(w, h, fps, window, rec.bytes_per_pixel).min(rec.max_bytes_per_input) as f64 / 1_048_576.0;
+                let want = buffer::capacity_for(w, h, fps, window, rec.bytes_per_pixel);
+                limited |= want > rec.max_bytes_per_input;
+                let cap = want.min(rec.max_bytes_per_input) as f64 / 1_048_576.0;
                 total += cap + cache_mb;
                 ui.label(format!("{}", i + 1));
                 ui.label(trf("{}×{} at {} fps{}", &[&w, &h, &num(fps, 0), &if known { "" } else { tr(" (assumed)") }]));
@@ -695,10 +699,13 @@ impl Setup {
         if let Some(phys) = recorder::physical_memory_bytes() {
             let phys_gb = phys as f64 / (1u64 << 30) as f64;
             let share = total / 1024.0 / phys_gb;
-            if share > 0.8 {
+            if limited {
                 ui.colored_label(
                     ERROR,
-                    trf("More than this computer can spare ({} GB installed). Use a shorter buffer or a lower quality.", &[&num(phys_gb, 0)]),
+                    trf(
+                        "This computer can't spare the memory for the whole length ({} GB installed): the buffer will hold less than set. Use a shorter buffer or a lower quality.",
+                        &[&num(phys_gb, 0)],
+                    ),
                 );
             } else if share > 0.6 {
                 ui.colored_label(WARN, trf("Leaves little memory for anything else ({} GB installed).", &[&num(phys_gb, 0)]));

@@ -235,8 +235,10 @@ again.
 - **JPEG quality:** picture quality of the recording (50–95). 85 is the
   tested default; higher uses more memory.
 - **Memory estimate:** how much RAM the buffer will take, per camera and in
-  total, compared with the memory of this computer. Red means it's too much:
-  choose a shorter buffer or a lower quality.
+  total, compared with the memory of this computer. Each camera's buffer is
+  limited to what the computer can spare. Red means that limit is reached:
+  the buffer will hold less than the length you set. Choose a shorter buffer
+  or a lower quality.
 
 Changes here also restart recording when applied.
 

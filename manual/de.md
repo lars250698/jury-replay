@@ -255,7 +255,9 @@ einmal gefragt.
   getestete Standardwert; höher braucht mehr Speicher.
 - **Speicherbedarf (geschätzt):** wie viel Arbeitsspeicher der Puffer
   braucht, pro Kamera und insgesamt, verglichen mit dem Speicher dieses
-  Computers. Rot heißt: zu viel. Dann einen kürzeren Puffer oder eine
+  Computers. Der Puffer jeder Kamera ist auf das begrenzt, was der Computer
+  übrig hat. Rot heißt: Diese Grenze ist erreicht, der Puffer hält weniger
+  als die eingestellte Länge. Dann einen kürzeren Puffer oder eine
   geringere Qualität wählen.
 
 Auch diese Änderungen starten beim Übernehmen die Aufnahme neu.

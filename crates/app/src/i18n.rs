@@ -331,8 +331,8 @@ fn german(en: &str) -> Option<&'static str> {
         " (assumed)" => " (angenommen)",
         "{} GB" => "{} GB",
         "Total ≈ {} GB of RAM" => "Gesamt ≈ {} GB RAM",
-        "More than this computer can spare ({} GB installed). Use a shorter buffer or a lower quality." => {
-            "Mehr, als dieser Computer übrig hat ({} GB eingebaut). Kürzeren Puffer oder geringere Qualität wählen."
+        "This computer can't spare the memory for the whole length ({} GB installed): the buffer will hold less than set. Use a shorter buffer or a lower quality." => {
+            "Dieser Computer hat nicht genug Speicher für die ganze Länge übrig ({} GB eingebaut): Der Puffer hält weniger als eingestellt. Kürzeren Puffer oder geringere Qualität wählen."
         }
         "Leaves little memory for anything else ({} GB installed)." => "Lässt wenig Speicher für anderes übrig ({} GB eingebaut).",
         "This computer has {} GB." => "Dieser Computer hat {} GB.",

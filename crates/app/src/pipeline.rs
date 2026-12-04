@@ -20,6 +20,19 @@ pub struct Pipeline {
     pub errors: Vec<Option<String>>,
 }
 
+/// The recording settings for `inputs` running inputs, with each buffer
+/// limited by what this computer can spare. The Buffer tab's estimate uses
+/// the same.
+pub fn recorder_config(cfg: &Config, inputs: usize) -> RecorderConfig {
+    let cache = EngineConfig::default().cache_bytes_per_input;
+    RecorderConfig {
+        window: cfg.recorded_window(),
+        jpeg_quality: cfg.buffer.jpeg_quality,
+        max_bytes_per_input: recorder::buffer_limit_per_input(recorder::physical_memory_bytes(), inputs, cache),
+        ..Default::default()
+    }
+}
+
 impl Pipeline {
     pub fn start(cfg: &Config, ndi: Option<&ndi::Ndi>, ctx: &egui::Context) -> Self {
         let wanted: Vec<usize> = (0..cfg.inputs.len()).filter(|&i| cfg.inputs[i].enabled && !cfg.inputs[i].source.is_empty()).collect();
@@ -39,7 +52,7 @@ impl Pipeline {
                 InputConfig { label: label(cfg, i), source }
             })
             .collect();
-        let rcfg = RecorderConfig { window: cfg.recorded_window(), jpeg_quality: cfg.buffer.jpeg_quality, ..Default::default() };
+        let rcfg = recorder_config(cfg, inputs.len());
         let (recorder, failed) = Recorder::start_each(&rcfg, inputs, ndi);
         let mut errors = vec![None; cfg.inputs.len()];
         let mut slots = Vec::new();
