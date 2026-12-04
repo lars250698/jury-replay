@@ -1,27 +1,22 @@
 name: FFmpeg (Windows)
 description: >-
   Builds the static FFmpeg for network streams with vcpkg
-  (packaging/vcpkg-ffmpeg.ps1), reusing vcpkg's built packages from earlier
-  runs.
+  (packaging/vcpkg-ffmpeg.ps1), or restores the libraries an earlier run
+  built.
 
-# Building FFmpeg and OpenSSL takes 20-30 minutes; restoring them about one.
-# vcpkg names each built package after a hash of everything that went into it
-# (port version, features, compiler, ...) and rebuilds only what's missing.
+# Building FFmpeg and OpenSSL takes a while; restoring them about a minute.
 #
-# The runners don't all build alike: while GitHub rolls out a new image, jobs
-# land on the old and the new one in turn, each with its own hashes. So one
-# cache holds the packages of every kind of runner seen lately: restoring
-# takes the newest cache, and a job adds what it had to build. (A cache per
-# kind of runner, newest wins, left every job on the other kind rebuilding
-# for good: its own cache existed, so it could neither be restored as the
-# newest nor saved again.)
+# The cache holds the finished libraries (vcpkg's install folder), keyed on
+# what we choose: the pinned versions and configuration (packaging/vcpkg,
+# the script) and the compiler's version, major.minor. Not on vcpkg's own
+# package hashes, as before: those also cover CMake, PowerShell and the
+# compiler's exact build, which change with almost every runner image, and
+# each change meant a full rebuild.
 #
-# The cache is saved right after the build, so a later failing step doesn't
-# lose it, and only when its contents changed. Its key names the contents
-# and the run: GitHub never overwrites a cache, and with the run in the key
-# saving can't fail because of an older cache with the same contents.
-# Packages this job didn't use are dropped two weeks after they were built,
-# so the cache doesn't keep growing.
+# The compiler stays in the key because a library from a newer compiler
+# may not link with an older one (the other way round is fine), and while
+# GitHub rolls out a new image, jobs land on the old and the new one in
+# turn. Each compiler gets its own cache, and both last.
 #
 # GitHub shares caches from main with every branch; a pull request's cache
 # only with that pull request. So after an update, the first run on main
@@ -36,34 +31,40 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-      id: restore
-      with:
-        path: ${{ runner.temp }}/vcpkg-cache
-        # Never saved under this key: always the newest vcpkg-ffmpeg- cache.
-        key: vcpkg-ffmpeg-restore
-        restore-keys: vcpkg-ffmpeg-
-    - name: Build FFmpeg
-      shell: pwsh
-      env:
-        VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-cache
-      run: |
-        New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
-        packaging/vcpkg-ffmpeg.ps1
-    - name: Cache key from the installed packages
+    - name: Cache key
       id: key
       shell: pwsh
       env:
-        VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-cache
+        CONFIG: ${{ hashFiles('packaging/vcpkg/**', 'packaging/vcpkg-ffmpeg.ps1') }}
       run: |
-        & "$env:GITHUB_ACTION_PATH/cache-key.ps1" `
-            -StatusFile (Join-Path $env:VCPKG_ROOT 'installed/vcpkg/status') `
-            -CacheDir $env:VCPKG_DEFAULT_BINARY_CACHE |
-            Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
-    # The restored key is "<contents>-<run>-<attempt>" (or, from before, a
-    # key that never matches: saved once more).
-    - if: ${{ !startsWith(steps.restore.outputs.cache-matched-key, format('{0}-', steps.key.outputs.contents)) }}
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+            -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -property installationPath
+        $msvc = Get-Content (Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt')
+        $msvc = ($msvc.Trim() -split '\.')[0..1] -join '.'
+        if ($msvc -notmatch '^\d+\.\d+$') { throw "Couldn't tell the compiler's version ($msvc)" }
+        "key=ffmpeg-windows-msvc$msvc-$env:CONFIG" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+        "dir=$(Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed')" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+    - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      id: restore
+      with:
+        path: ${{ steps.key.outputs.dir }}
+        key: ${{ steps.key.outputs.key }}
+    # vcpkg itself would compare its own hashes and rebuild after a restore,
+    # so with the libraries restored the script only sets the environment.
+    - name: Build FFmpeg
+      shell: pwsh
+      env:
+        INSTALLED: ${{ steps.restore.outputs.cache-hit }}
+        # Its own cache of built packages would only cost time: ours is above.
+        VCPKG_BINARY_SOURCES: clear
+      run: |
+        if ($env:INSTALLED -eq 'true') { packaging/vcpkg-ffmpeg.ps1 -Installed }
+        else { packaging/vcpkg-ffmpeg.ps1 }
+    # Right after the build, so a later failing step doesn't lose it. Two
+    # jobs building at once can't both save; the second one only warns.
+    - if: steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
-        path: ${{ runner.temp }}/vcpkg-cache
-        key: ${{ steps.key.outputs.contents }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ steps.key.outputs.dir }}
+        key: ${{ steps.key.outputs.key }}

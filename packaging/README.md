@@ -168,27 +168,31 @@ The app looks for its own copy first (next to the exe on Windows,
 
 SRT, RTSP and RTMP streams are received and decoded with FFmpeg, linked
 **statically** into the program, so the installers carry no extra libraries
-and the app can't start without them. Only the parts needed are built:
-FFmpeg's libavformat, libavcodec, libavutil and libswscale, with SRT and a
-TLS library, no GPL parts. The app is open source, which together with the
-notices (below) is what the LGPL asks for static linking.
+and the app can't start without them. Built are FFmpeg's libavformat,
+libavcodec, libavutil and libswscale with all of FFmpeg's own decoders,
+demuxers, parsers and protocols, the same on both platforms, so whatever a
+camera or encoder sends plays on either; plus SRT and a TLS library. No
+encoders or muxers (the app only receives) and no GPL parts. The app is
+open source, which together with the notices (below) is what the LGPL asks
+for static linking.
 
 - **macOS:** `packaging/build-ffmpeg.sh` downloads FFmpeg, SRT and mbedTLS
   (versions and SHA-256 checksums in the script), builds them into
   `target/ffmpeg` and skips that when the build is already there. mbedTLS
-  makes FFmpeg LGPL version 3. Video decoders: H.264, HEVC, MJPEG, MPEG-2
-  and MPEG-4 Part 2 (older IP cameras); Windows has all of FFmpeg's own.
-  CI caches the result per script version. `package-macos.sh` runs it and
-  checks that the app links no FFmpeg from the computer.
+  makes FFmpeg LGPL version 3. CI caches the result per script version.
+  `package-macos.sh` runs it and checks that the app links no FFmpeg from
+  the computer.
 - **Windows:** `packaging/vcpkg-ffmpeg.ps1` builds FFmpeg and SRT (with
-  OpenSSL) with vcpkg as static libraries (`x64-windows-static-md`), in the
-  versions that `packaging/vcpkg/vcpkg.json` pins: its registry `baseline`
-  is a commit of microsoft/vcpkg, which vcpkg fetches and takes the ports
-  and versions from. The runner's own vcpkg only provides the program, so
-  an older vcpkg on the runner image doesn't matter. CI caches vcpkg's built
-  packages (`.github/actions/windows-ffmpeg`): a build takes 20–30 minutes,
-  so only the first run after the pinned versions or the runner's compiler
-  change builds; later ones restore in about a minute.
+  OpenSSL) with vcpkg as static libraries, release builds only (the
+  triplet `x64-windows-static-md-release` in `packaging/vcpkg/triplets`), in
+  the versions that `packaging/vcpkg/vcpkg.json` pins: its registry
+  `baseline` is a commit of microsoft/vcpkg, which vcpkg fetches and takes
+  the ports and versions from. The runner's own vcpkg only provides the
+  program, so an older vcpkg on the runner image doesn't matter. CI caches
+  the finished libraries (`.github/actions/windows-ffmpeg`), keyed on
+  `packaging/vcpkg`, the script and the compiler's version (major.minor):
+  only the first run after one of those changes builds; later ones restore
+  in about a minute.
 - The feature `bundled-ffmpeg` (crates/app) links this static FFmpeg; the
   installers are built with it. Without it the app links the FFmpeg that
   pkg-config finds as a library, which is fine for development (Homebrew's

@@ -67,7 +67,7 @@ jobs:
           choco install nasm --no-progress -y
           echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
       # FFmpeg for network streams, linked statically (packaging/README.md,
-      # "FFmpeg"). vcpkg's built packages are cached between runs. Before the
+      # "FFmpeg"). The built libraries are cached between runs. Before the
       # Rust cache: its key includes FFmpeg's (Rust copies the static
       # libraries into ffmpeg-sys-next's build, which would keep an old one).
       - name: FFmpeg (Windows)
@@ -133,7 +133,7 @@ jobs:
           path: target/ffmpeg
           key: ffmpeg-macos-${{ hashFiles('packaging/build-ffmpeg.sh') }}
       # FFmpeg for network streams, linked statically (packaging/README.md,
-      # "FFmpeg"). vcpkg's built packages are cached between runs.
+      # "FFmpeg"). The built libraries are cached between runs.
       - name: FFmpeg (Windows)
         id: ffmpeg
         if: runner.os == 'Windows'
