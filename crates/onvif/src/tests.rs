@@ -197,3 +197,11 @@ fn nobody_there() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     assert_eq!(stream_address(&format!("http://127.0.0.1:{port}/onvif/device_service"), "a", "b"), Err(Error::NotReachable));
 }
+
+/// Without a network there is nothing to wait for.
+#[test]
+fn discovery_without_a_network_returns_at_once() {
+    let t0 = std::time::Instant::now();
+    assert!(probe(&[], &[], std::time::Duration::from_secs(2)).is_empty());
+    assert!(t0.elapsed() < std::time::Duration::from_millis(100));
+}
