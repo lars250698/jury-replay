@@ -121,17 +121,15 @@ While `packaging/update-key.pub` is empty, updates are off: the app says
    ```
 2. Copy the contents of `~/jury-replay-update.key.pub` into
    `packaging/update-key.pub` and commit it.
-3. On GitHub → Settings → Secrets and variables → Actions, add
-   `UPDATE_SIGNING_KEY` (the contents of `~/jury-replay-update.key`) and,
-   if you set one, `UPDATE_SIGNING_KEY_PASSWORD`.
+3. On GitHub → Settings → Environments, make the environment
+   `release-signing` (the `sign` job in `ci.yml` uses it) and add its
+   secrets `UPDATE_SIGNING_KEY` (the contents of `~/jury-replay-update.key`)
+   and, if you set one, `UPDATE_SIGNING_KEY_PASSWORD`. Only that job can
+   read them. Recommended: make yourself a required reviewer there, so
+   every release waits for your approval before anything is signed.
 4. Keep the private key somewhere safe (password manager). Lost, installed
    copies can't be updated any more and need a manual reinstall with a new
    key.
-5. Optional, recommended: protect the signing. On GitHub → Settings →
-   Environments, make an environment (e.g. `release-signing`) with yourself
-   as required reviewer, move the two secrets into it, and add
-   `environment: release-signing` to the `sign` job in `ci.yml`. Then every
-   release waits for your approval before anything is signed.
 
 The first release that contains the key has to be installed by hand once;
 from then on copies update themselves.
