@@ -1,8 +1,16 @@
-# Keeps the commit pins of the GitHub Actions in ci.yml current: a pull
-# request each month when a pinned action has a new release.
+# Keeps the commit pins of the GitHub Actions in ci.yml current, and the
+# Rust dependencies: a pull request each month when there are new releases
+# (all Rust updates together in one).
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      rust:
+        patterns: ['*']

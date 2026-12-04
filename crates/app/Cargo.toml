@@ -58,7 +58,7 @@ icons = [
     "../../packaging/icons/icon-256.png",
     "../../packaging/icons/icon-512.png",
 ]
-before-packaging-command = "cargo build --release -p app --features bundled-ffmpeg"
+before-packaging-command = "cargo build --locked --release -p app --features bundled-ffmpeg"
 out-dir = "../../target/packages"
 formats = ["app", "nsis"]
 binaries = [{ path = "jury-replay", main = true }]
