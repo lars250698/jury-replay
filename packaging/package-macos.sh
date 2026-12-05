@@ -46,15 +46,17 @@ fi
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(uname -m)
 
-# The NDI library and its third-party licences, in the app's own Frameworks
-# folder (the app looks there first; see crates/ndi/src/lib.rs).
+# The NDI library in the app's own Frameworks folder (the app looks there
+# first; see crates/ndi/src/lib.rs), its third-party licences in Resources:
+# with a Developer ID, everything in Frameworks must be signed code.
 sdk=${NDI_SDK_DIR:-"/Library/NDI SDK for Apple"}
 if [ ! -f "$sdk/lib/macOS/libndi.dylib" ]; then
     echo "NDI SDK not found in $sdk; install it from https://ndi.video/for-developers/ndi-sdk/" >&2
     exit 1
 fi
-mkdir -p "$app/Contents/Frameworks"
-cp "$sdk/lib/macOS/libndi.dylib" "$sdk/licenses/libndi_licenses.txt" "$app/Contents/Frameworks/"
+mkdir -p "$app/Contents/Frameworks" "$app/Contents/Resources"
+cp "$sdk/lib/macOS/libndi.dylib" "$app/Contents/Frameworks/"
+cp "$sdk/licenses/libndi_licenses.txt" "$app/Contents/Resources/"
 echo "bundled $(cat "$sdk/Version.txt")"
 
 # Ad hoc; sign-macos.sh signs it properly below when there's an identity.

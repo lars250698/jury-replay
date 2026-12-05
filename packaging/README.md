@@ -246,8 +246,10 @@ than rely on one installed on the computer. In return:
 - **Notice and link:** "NDI® is a registered trademark of Vizrt NDI AB" and
   a link to ndi.video, on the Inputs tab (where sources are chosen) and in
   the manuals.
-- **Third-party licences:** NDI's licence file sits next to the library
-  (`libndi_licenses.txt` / `Processing.NDI.Lib.Licenses.txt`).
+- **Third-party licences:** NDI's licence file goes with the library
+  (`libndi_licenses.txt` in `Contents/Resources` on macOS, where a signed
+  app keeps its non-code files; `Processing.NDI.Lib.Licenses.txt` next to
+  the library on Windows).
 - **Up to date:** releases must carry the latest NDI version. CI downloads
   the current NDI 6 SDK on every packaging run, so that's automatic; when
   packaging by hand, update the SDK first.
