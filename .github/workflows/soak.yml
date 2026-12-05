@@ -1,0 +1,88 @@
+name: Soak
+
+# An hour of recording and playback without the UI (jr-soak, in
+# crates/playback/src/bin), on macOS and Windows: what a meet day does to
+# the app over time. Once a minute it does what a jury does after a lift
+# (pause, back, slow motion, frame steps, enlarging, scrubbing, live). At
+# the end it checks that memory levels off, nothing restarted, the buffer
+# holds its window, every action showed the right frames and no live
+# picture froze.
+#
+# The runners are shared and slower than a venue computer, so this runs
+# two 720p test cameras with --shared-machine: it doesn't judge speed
+# (dropped frames, how fast actions settle). That stays a job for the
+# venue computer: jr-soak --hours 8 with its real cameras.
+#
+# It runs once a week on main, and by hand (Actions → Soak → Run
+# workflow), with a choice of length. The CSV with a line per minute is
+# kept as an artifact.
+on:
+  schedule:
+    - cron: '41 3 * * 0' # Sundays, 03:41 UTC
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: How long to run, in minutes (at most about 200)
+        type: number
+        default: 60
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soak-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  soak:
+    name: Soak (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # Room for a long run by hand plus building (FFmpeg on Windows can take
+    # a while when its cache is gone). GitHub ends any job after 6 hours.
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # The recorder links FFmpeg (for network streams), so the soak tool
+      # needs it to build; the cameras here are generated.
+      - name: FFmpeg (macOS)
+        id: ffmpeg-macos
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/macos-ffmpeg
+      - name: Build tools (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm --no-progress -y
+          echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      - name: FFmpeg (Windows)
+        id: ffmpeg
+        if: runner.os == 'Windows'
+        timeout-minutes: 90
+        uses: ./.github/actions/windows-ffmpeg
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: soak-${{ steps.ffmpeg-macos.outputs.key || steps.ffmpeg.outputs.key }}
+      - name: Build
+        run: cargo build --locked --release -p playback -p stream --features stream/static --bin jr-soak
+      - name: Soak
+        shell: bash
+        env:
+          MINUTES: ${{ inputs.minutes || 60 }}
+        run: |
+          target/release/jr-soak --synthetic 2 --size 1280x720 --minutes "$MINUTES" \
+            --shared-machine --csv "$RUNNER_TEMP/soak-${{ runner.os }}.csv"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soak-${{ runner.os }}
+          path: ${{ runner.temp }}/soak-${{ runner.os }}.csv
+          if-no-files-found: ignore

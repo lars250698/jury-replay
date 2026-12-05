@@ -37,6 +37,19 @@ const PUBKEY: &str = include_str!("../../../packaging/update-key.pub");
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(5);
 const TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Only for builds of the update test (packaging/test-update.sh, .ps1),
+/// set when building: a throwaway key in place of [`PUBKEY`], so the test
+/// can sign its own update. Such a build also installs an update as soon as
+/// it finds one, with nobody to press the button. Releases never set it.
+const TEST_KEY: Option<&str> = option_env!("JURY_REPLAY_TEST_UPDATE_KEY");
+/// Also for the update test: the version this build claims to be, older
+/// than the update it is offered.
+const TEST_VERSION: Option<&str> = option_env!("JURY_REPLAY_TEST_VERSION");
+
+fn pubkey() -> &'static str {
+    TEST_KEY.unwrap_or(PUBKEY).trim()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
     /// Updates can't work here: not set up in this build, or not running
@@ -67,7 +80,12 @@ impl Updates {
                 log::info(format!("updates: off ({why})"));
                 State::Off(why)
             }
-            None => State::Checking,
+            None => {
+                if TEST_KEY.is_some() {
+                    log::warn("updates: a build for the update test: it installs updates by itself");
+                }
+                State::Checking
+            }
         };
         let u = Updates { state: Arc::new(Mutex::new(initial)), found: Arc::new(Mutex::new(None)), ctx: ctx.clone() };
         if !matches!(u.state(), State::Off(_)) {
@@ -108,7 +126,11 @@ impl Updates {
                 Ok(Some(update)) => {
                     log::info(format!("updates: version {} is available", update.version));
                     let version = update.version.clone();
-                    *found.lock() = Some(update);
+                    *found.lock() = Some(update.clone());
+                    if TEST_KEY.is_some() {
+                        install(update, state, ctx);
+                        return;
+                    }
                     State::Available { version }
                 }
                 Ok(None) => {
@@ -132,35 +154,40 @@ impl Updates {
         if !self.available() {
             return;
         }
-        let version = update.version.clone();
-        *self.state.lock() = State::Downloading { version: version.clone(), done: 0, total: None };
-        let (state, ctx) = (self.state.clone(), self.ctx.clone());
-        spawn("update-install", move || {
-            log::info(format!("updates: installing version {version}"));
-            let progress = |chunk: usize, total: Option<u64>| {
-                if let State::Downloading { done, total: t, .. } = &mut *state.lock() {
-                    *done += chunk as u64;
-                    *t = total;
-                }
-                ctx.request_repaint();
-            };
-            // Windows: this starts the installer and ends the process.
-            let result = update.download_and_install_extended(progress, || {});
-            match result {
-                Ok(()) => {
-                    log::info(format!("updates: version {version} installed, starting again"));
-                    *state.lock() = State::Restarting;
-                    ctx.request_repaint();
-                    crate::watchdog::restart();
-                }
-                Err(e) => {
-                    log::warn(format!("updates: installing failed: {e}"));
-                    *state.lock() = State::InstallFailed(e.to_string());
-                    ctx.request_repaint();
-                }
-            }
-        });
+        install(update, self.state.clone(), self.ctx.clone());
     }
+}
+
+/// Download, check the signature, install and start again (see
+/// [`Updates::install`]).
+fn install(update: Update, state: Arc<Mutex<State>>, ctx: egui::Context) {
+    let version = update.version.clone();
+    *state.lock() = State::Downloading { version: version.clone(), done: 0, total: None };
+    spawn("update-install", move || {
+        log::info(format!("updates: installing version {version}"));
+        let progress = |chunk: usize, total: Option<u64>| {
+            if let State::Downloading { done, total: t, .. } = &mut *state.lock() {
+                *done += chunk as u64;
+                *t = total;
+            }
+            ctx.request_repaint();
+        };
+        // Windows: this starts the installer and ends the process.
+        let result = update.download_and_install_extended(progress, || {});
+        match result {
+            Ok(()) => {
+                log::info(format!("updates: version {version} installed, starting again"));
+                *state.lock() = State::Restarting;
+                ctx.request_repaint();
+                crate::watchdog::restart();
+            }
+            Err(e) => {
+                log::warn(format!("updates: installing failed: {e}"));
+                *state.lock() = State::InstallFailed(e.to_string());
+                ctx.request_repaint();
+            }
+        }
+    });
 }
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
@@ -171,7 +198,7 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
 
 /// Why updates can't work here, if they can't.
 fn unavailable() -> Option<&'static str> {
-    if PUBKEY.trim().is_empty() {
+    if pubkey().is_empty() {
         return Some("no update key in this build");
     }
     if !cfg!(any(target_os = "macos", target_os = "windows")) {
@@ -192,10 +219,10 @@ fn unavailable() -> Option<&'static str> {
 fn look() -> Result<Option<Update>, String> {
     let endpoint = std::env::var(ENDPOINT_ENV).unwrap_or_else(|_| ENDPOINT.to_owned());
     let endpoint = Url::parse(&endpoint).map_err(|e| format!("bad address {endpoint}: {e}"))?;
-    let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
+    let current = Version::parse(TEST_VERSION.unwrap_or(env!("CARGO_PKG_VERSION"))).map_err(|e| e.to_string())?;
     let config = Config {
         endpoints: vec![endpoint],
-        pubkey: PUBKEY.trim().to_owned(),
+        pubkey: pubkey().to_owned(),
         // Passive: a progress bar only, no questions; it closes the running
         // app and starts the new one ("/P /R").
         windows: Some(WindowsConfig { install_mode: Some(WindowsUpdateInstallMode::Passive), ..Default::default() }),

@@ -19,8 +19,41 @@ goes into the app (the checks use Homebrew's). All builds use `--locked`,
 so a `Cargo.lock` that doesn't match `Cargo.toml` fails the run. Dependabot
 proposes updates for the actions and the Rust dependencies once a month.
 
-For a version tag, a separate job signs the update files (see *Updates*).
-The installers are built without the signing key.
+Then **Installed app** installs each installer on a fresh runner, without
+the NDI SDK or a Rust build: a wrong argument must end it with exit code 2,
+it must start with a test camera, load NDI from its own folder, accept
+itself as an installed copy (so updates work) and record without errors;
+on Windows it is then uninstalled and nothing may be left. The scripts work
+by hand too:
+
+```bash
+packaging/test-installed.sh target/packages/Jury-Replay-<version>-macos-arm64.dmg
+```
+
+```powershell
+packaging\test-installed.ps1 target\packages\Jury-Replay-<version>-windows-x64-setup.exe
+```
+
+The Windows one replaces and removes an installed Jury Replay of the same
+user, and both open the app's window for a moment.
+
+For a version tag, a separate job signs the update files (see *Updates*),
+once the installed apps passed. The installers are built without the
+signing key.
+
+The **soak test** (workflow *Soak*) records two 720p test cameras for an
+hour on macOS and Windows every Sunday, or as long as you choose with *Run
+workflow*, without the UI: `jr-soak` (`crates/playback/src/bin`) does what
+a jury does after each lift once a minute and checks that memory levels
+off, nothing restarted, the buffer holds its window and every action
+showed the right frames. On the shared runners it doesn't judge speed;
+for that, run it on the venue computer with its real cameras:
+
+```bash
+cargo run --release -p playback --bin jr-soak -- --ndi-auto --hours 8 --csv soak.csv
+```
+
+`--help` lists its options (test cameras, sizes, NDI sources).
 
 The **UI tests** (`crates/app/src/e2e/`, workflow *E2E*) drive the whole
 app on macOS and Windows: the jury screen, every settings tab, the PIN,
@@ -186,6 +219,19 @@ start an installed copy with
 `JURY_REPLAY_UPDATE_URL=http://127.0.0.1:8000/latest.json`. Development
 builds (`cargo run`) never update themselves: only an installed copy may
 replace itself.
+
+`packaging/test-update.sh` (macOS) and `packaging\test-update.ps1`
+(Windows) do all of that by themselves: they build an old copy (claiming
+version 0.0.1) and the current version as its update, sign the update with
+a throwaway key, serve it, and check that the installed old copy installs
+it and starts again as the new version. Those two builds trust the
+throwaway key and install without the button: they are made with
+`JURY_REPLAY_TEST_UPDATE_KEY` set (and `JURY_REPLAY_TEST_VERSION` for the
+old one), which releases never are; the app logs a warning when it is such
+a build. CI runs them in the E2E workflow (job *Update*). The Windows one
+replaces and removes an installed Jury Replay, and the new version there
+starts with the usual settings folder, since the installer starts it
+without arguments.
 
 ## NDI inside the installers
 

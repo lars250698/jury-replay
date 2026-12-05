@@ -127,7 +127,11 @@ On Windows it's the same `cargo test` with vcpkg's FFmpeg. Without NDI
 installed the NDI test skips itself. After an intended change of the
 screen, run them with `UPDATE_SNAPSHOTS=1` and check the new references
 before committing. CI runs them every night and on pull requests with the
-label `e2e` (see `packaging/README.md`).
+label `e2e` (see `packaging/README.md`). It also installs every installer
+it builds on a fresh computer and checks the app starts, finds NDI and
+records (`packaging/test-installed.sh`, `.ps1`), tests a whole update
+from one build to another every night (`packaging/test-update.sh`,
+`.ps1`), and once a week runs an hour-long soak test (`jr-soak`).
 
 ## How it's built
 

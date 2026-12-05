@@ -8,7 +8,7 @@
 # --locked --version 0.9.3 --features cli), Homebrew's
 # jpeg-turbo (linked statically, see .cargo/config.toml), cmake (for
 # packaging/build-ffmpeg.sh, which builds the FFmpeg the app links statically
-# into target/ffmpeg the first time) and the NDI 6 SDK
+# into target/ffmpeg the first time, or into FFMPEG_PREFIX) and the NDI 6 SDK
 # (https://ndi.video/for-developers/ndi-sdk/), whose library goes into the
 # app; NDI_SDK_DIR overrides where it is looked for.
 #
@@ -24,9 +24,18 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# Those make a build for the update test (packaging/test-update.sh), which
+# trusts a throwaway key.
+if [ -n "${JURY_REPLAY_TEST_UPDATE_KEY:-}${JURY_REPLAY_TEST_VERSION:-}" ]; then
+    echo "JURY_REPLAY_TEST_UPDATE_KEY or JURY_REPLAY_TEST_VERSION is set: that's for the update test, not a package" >&2
+    exit 1
+fi
+
 packaging/third-party-notices.sh
-packaging/build-ffmpeg.sh target/ffmpeg
-PKG_CONFIG_PATH="$PWD/target/ffmpeg/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
+ffmpeg=${FFMPEG_PREFIX:-target/ffmpeg}
+packaging/build-ffmpeg.sh "$ffmpeg"
+ffmpeg=$(cd "$ffmpeg" && pwd)
+PKG_CONFIG_PATH="$ffmpeg/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" \
     cargo packager --release -p app -f app
 app="target/packages/Jury Replay.app"
 # FFmpeg must be inside the program, not a library from this computer.
