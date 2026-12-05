@@ -24,6 +24,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# Those make a build for the update test (packaging/test-update.sh), which
+# trusts a throwaway key.
+if [ -n "${JURY_REPLAY_TEST_UPDATE_KEY:-}${JURY_REPLAY_TEST_VERSION:-}" ]; then
+    echo "JURY_REPLAY_TEST_UPDATE_KEY or JURY_REPLAY_TEST_VERSION is set: that's for the update test, not a package" >&2
+    exit 1
+fi
+
 packaging/third-party-notices.sh
 ffmpeg=${FFMPEG_PREFIX:-target/ffmpeg}
 packaging/build-ffmpeg.sh "$ffmpeg"

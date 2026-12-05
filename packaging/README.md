@@ -220,6 +220,19 @@ start an installed copy with
 builds (`cargo run`) never update themselves: only an installed copy may
 replace itself.
 
+`packaging/test-update.sh` (macOS) and `packaging\test-update.ps1`
+(Windows) do all of that by themselves: they build an old copy (claiming
+version 0.0.1) and the current version as its update, sign the update with
+a throwaway key, serve it, and check that the installed old copy installs
+it and starts again as the new version. Those two builds trust the
+throwaway key and install without the button: they are made with
+`JURY_REPLAY_TEST_UPDATE_KEY` set (and `JURY_REPLAY_TEST_VERSION` for the
+old one), which releases never are; the app logs a warning when it is such
+a build. CI runs them in the E2E workflow (job *Update*). The Windows one
+replaces and removes an installed Jury Replay, and the new version there
+starts with the usual settings folder, since the installer starts it
+without arguments.
+
 ## NDI inside the installers
 
 The NDI SDK licence allows shipping the NDI library with the app, and NDI's

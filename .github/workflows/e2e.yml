@@ -3,7 +3,9 @@ name: E2E
 # The UI tests that drive the whole app (crates/app/src/e2e/), on macOS
 # and Windows: the jury screen, the settings, quitting and updates, and
 # real sources (SRT streams both ways round, an NDI sender) started by the
-# tests on the runner itself. They run:
+# tests on the runner itself. Plus the update test (packaging/
+# test-update.sh, .ps1): an installed old copy finds a signed update on a
+# local server, installs it and starts again as the new version. They run:
 # - every night on main, when main changed since the last nightly run that
 #   passed;
 # - on a pull request: add the label "e2e" (again, after new pushes). Only
@@ -153,3 +155,47 @@ jobs:
           name: e2e-references-${{ runner.os }}
           path: crates/app/tests/snapshots/*-${{ runner.os == 'macOS' && 'macos' || 'windows' }}.png
           if-no-files-found: error
+
+  # Two builds of the app made for the test, an old and a new one, and an
+  # update from one to the other; no NDI needed.
+  update:
+    name: Update (${{ matrix.os }})
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: FFmpeg (macOS)
+        id: ffmpeg-macos
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/macos-ffmpeg
+      - name: Build tools (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm --no-progress -y
+          echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      - name: FFmpeg (Windows)
+        id: ffmpeg
+        if: runner.os == 'Windows'
+        timeout-minutes: 90
+        uses: ./.github/actions/windows-ffmpeg
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: update-${{ steps.ffmpeg-macos.outputs.key || steps.ffmpeg.outputs.key }}
+      # The version CI packages with (ci.yml).
+      - name: Install cargo-packager
+        run: cargo install cargo-packager --locked --version 0.11.8
+      - name: Update test (macOS)
+        if: runner.os == 'macOS'
+        run: packaging/test-update.sh
+      - name: Update test (Windows)
+        if: runner.os == 'Windows'
+        run: packaging/test-update.ps1
