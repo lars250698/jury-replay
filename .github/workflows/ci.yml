@@ -125,7 +125,6 @@ jobs:
           if (Test-Path $log) { Get-Content $log -Tail 30 }
           if (-not $done) { throw "The NDI SDK installer didn't finish within 10 minutes (log above)" }
           if ($p.ExitCode -ne 0) { throw "The NDI SDK installer failed with exit code $($p.ExitCode)" }
-          packaging/stage-ndi.ps1
       # FFmpeg for network streams, linked statically (packaging/README.md,
       # "FFmpeg"). The built libraries are cached between runs.
       - name: FFmpeg (macOS)
@@ -159,16 +158,20 @@ jobs:
       # The check job uses Homebrew's FFmpeg; this tests the one that ships.
       - name: Test the bundled FFmpeg (macOS)
         if: runner.os == 'macOS'
-        run: PKG_CONFIG_PATH="$PWD/target/ffmpeg/lib/pkgconfig" cargo test --locked --release -p stream --features static
+        run: cargo test --locked --release -p stream --features static
       # Git's bash: in PowerShell plain `bash` may be WSL's.
       - name: Third-party notices (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: packaging/third-party-notices.sh
-      # The installer is also the update; the sign job signs it.
+      # The installer is also the update; the sign job signs it. NDI is
+      # staged into target/ here, after the Rust cache: when that cache only
+      # partly matches, it deletes the files in target/ that aren't Cargo's,
+      # and the installer went out without NDI.
       - name: Package (Windows)
         if: runner.os == 'Windows'
         run: |
+          packaging/stage-ndi.ps1
           choco install nasm --no-progress -y
           $env:PATH = "C:\Program Files\NASM;$env:PATH"
           cargo packager --release -p app -f nsis

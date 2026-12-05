@@ -1,13 +1,17 @@
 name: FFmpeg (macOS)
 description: >-
-  Builds the static FFmpeg for network streams into target/ffmpeg
-  (packaging/build-ffmpeg.sh), or restores the libraries an earlier run
-  built, and points pkg-config at them for the following steps.
+  Builds the static FFmpeg for network streams (packaging/build-ffmpeg.sh),
+  or restores the libraries an earlier run built, and points pkg-config
+  (and packaging/package-macos.sh) at them for the following steps.
 
 # The build only changes with the script, which pins every version. The
 # cache is saved right after the build, not at the end of the job, so a
 # job that fails later (a failing test) doesn't lose it. Also installs the
 # Homebrew tools the app's build needs (libjpeg-turbo, pkg-config, CMake).
+#
+# Outside target/: when the Rust cache only partly matches (after a
+# dependency update), Swatinem/rust-cache deletes every file in target/ that
+# isn't Cargo's own, and a build there would be gone before it's used.
 outputs:
   key:
     description: >-
@@ -21,24 +25,29 @@ runs:
     - name: Cache key
       id: key
       shell: bash
-      run: echo "key=ffmpeg-macos-${{ hashFiles('packaging/build-ffmpeg.sh') }}" >> "$GITHUB_OUTPUT"
+      run: |
+        echo "key=ffmpeg-macos-${{ hashFiles('packaging/build-ffmpeg.sh') }}" >> "$GITHUB_OUTPUT"
+        echo "dir=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_OUTPUT"
     - name: Build tools
       shell: bash
       run: brew install jpeg-turbo pkgconf cmake
     - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       id: restore
       with:
-        path: target/ffmpeg
+        path: ${{ steps.key.outputs.dir }}
         key: ${{ steps.key.outputs.key }}
     # Skips the work when the restored build matches the script.
     - name: Build FFmpeg
       shell: bash
+      env:
+        DIR: ${{ steps.key.outputs.dir }}
       run: |
-        packaging/build-ffmpeg.sh target/ffmpeg
-        echo "PKG_CONFIG_PATH=$PWD/target/ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
+        packaging/build-ffmpeg.sh "$DIR"
+        echo "PKG_CONFIG_PATH=$DIR/lib/pkgconfig" >> "$GITHUB_ENV"
+        echo "FFMPEG_PREFIX=$DIR" >> "$GITHUB_ENV"
     # Two jobs building at once can't both save; the second one only warns.
     - if: steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
-        path: target/ffmpeg
+        path: ${{ steps.key.outputs.dir }}
         key: ${{ steps.key.outputs.key }}
