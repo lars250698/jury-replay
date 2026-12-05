@@ -1,0 +1,164 @@
+name: E2E
+
+# The UI tests that drive the whole app (crates/app/src/e2e/), on macOS
+# and Windows: the jury screen, the settings, quitting and updates, and
+# real sources (SRT streams both ways round, an NDI sender) started by the
+# tests on the runner itself. They run:
+# - every night on main, when main changed since the last nightly run that
+#   passed;
+# - on a pull request: add the label "e2e" (again, after new pushes). Only
+#   people with write or triage access can add labels, so a pull request
+#   from a fork doesn't run on its own. The result shows as a check;
+# - Actions → E2E → Run workflow, on any branch. With "Write new reference
+#   screenshots" ticked, the comparisons are replaced by new references from
+#   the runners, in the artifact e2e-references-<OS>: check them, put them
+#   into crates/app/tests/snapshots and commit them.
+#
+# When a screenshot comparison fails, the run's artifacts hold the new
+# screenshot and the difference next to each reference.
+on:
+  schedule:
+    - cron: '17 2 * * *' # 02:17 UTC, outside the busy hour marks
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      update_snapshots:
+        description: Write new reference screenshots instead of comparing
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A newer run for the same branch or pull request replaces an older one.
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Nightly only: skips the tests when main hasn't changed since the last
+  # scheduled run that passed.
+  changed:
+    name: Anything new?
+    if: github.event_name != 'pull_request' || github.event.label.name == 'e2e'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e.yml/runs?event=schedule&status=success&per_page=1" \
+              -q '.workflow_runs[0].head_sha // ""')
+            if [ "$last" = "$GITHUB_SHA" ]; then
+              echo "main is unchanged since the last nightly run that passed ($last)" >> "$GITHUB_STEP_SUMMARY"
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  e2e:
+    name: E2E (${{ matrix.os }})
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      # The NDI SDK, for the test with an NDI sender (as in CI's package job).
+      - name: NDI SDK (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 20
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ndi-sdk.pkg" "https://downloads.ndi.tv/SDK/NDI_SDK_Mac/Install_NDI_SDK_v6_Apple.pkg"
+          sudo installer -pkg "$RUNNER_TEMP/ndi-sdk.pkg" -target /
+      - name: NDI SDK (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 20
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $exe = "$env:RUNNER_TEMP\ndi-sdk.exe"
+          $log = "$env:RUNNER_TEMP\ndi-sdk-install.log"
+          Invoke-WebRequest "https://downloads.ndi.tv/SDK/NDI_SDK/NDI%206%20SDK.exe" -OutFile $exe
+          # Wait for the installer itself only: Start-Process -Wait also waits
+          # for anything it leaves running and then never returns.
+          $p = Start-Process -PassThru -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/LOG=`"$log`""
+          $null = $p.Handle  # keeps the exit code readable after it exits
+          $done = $p.WaitForExit(10 * 60 * 1000)
+          if (Test-Path $log) { Get-Content $log -Tail 30 }
+          if (-not $done) { throw "The NDI SDK installer didn't finish within 10 minutes (log above)" }
+          if ($p.ExitCode -ne 0) { throw "The NDI SDK installer failed with exit code $($p.ExitCode)" }
+      # The FFmpeg that ships, on both: the stream tests need SRT, which
+      # Homebrew's FFmpeg lacks. Both builds are cached between runs.
+      - name: Build tools (macOS)
+        if: runner.os == 'macOS'
+        run: brew install jpeg-turbo pkgconf cmake
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: runner.os == 'macOS'
+        with:
+          path: target/ffmpeg
+          key: ffmpeg-macos-${{ hashFiles('packaging/build-ffmpeg.sh') }}
+      - name: FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          packaging/build-ffmpeg.sh target/ffmpeg
+          echo "PKG_CONFIG_PATH=$PWD/target/ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
+      - name: Build tools (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          choco install nasm --no-progress -y
+          echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      - name: FFmpeg (Windows)
+        id: ffmpeg
+        if: runner.os == 'Windows'
+        timeout-minutes: 90
+        uses: ./.github/actions/windows-ffmpeg
+      # After FFmpeg, whose version is part of the key: Rust copies the static
+      # libraries into ffmpeg-sys-next's build.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: e2e-${{ runner.os == 'macOS' && format('ffmpeg-{0}', hashFiles('packaging/build-ffmpeg.sh')) || steps.ffmpeg.outputs.key }}
+      - name: UI tests
+        shell: bash
+        env:
+          E2E_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
+          UPDATE_SNAPSHOTS: ${{ inputs.update_snapshots && '1' || '' }}
+          # NDI is installed above: its test mustn't skip itself.
+          E2E_REQUIRE_NDI: '1'
+        run: |
+          # An empty UPDATE_SNAPSHOTS would still count as set.
+          if [ -z "$UPDATE_SNAPSHOTS" ]; then unset UPDATE_SNAPSHOTS; fi
+          cargo test --locked --release -p app --features e2e,bundled-ffmpeg e2e -- --nocapture
+      # Always: the screens the tests saw, plus new screenshots and their
+      # differences where a comparison failed.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ runner.os }}
+          path: |
+            ${{ runner.temp }}/e2e-screenshots
+            crates/app/tests/snapshots/*.new.png
+            crates/app/tests/snapshots/*.diff.png
+          if-no-files-found: ignore
+      - if: inputs.update_snapshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-references-${{ runner.os }}
+          path: crates/app/tests/snapshots/*-${{ runner.os == 'macOS' && 'macos' || 'windows' }}.png
+          if-no-files-found: error

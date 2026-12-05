@@ -1,3 +1,8 @@
 /target
 .DS_Store
 docs/
+
+# UI test output next to the reference screenshots (crates/app/src/e2e.rs)
+*.new.png
+*.diff.png
+*.old.png

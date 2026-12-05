@@ -333,11 +333,13 @@ impl Engine {
         {
             return Some((&t.input.ring, t.delay_us));
         }
-        self.tiles
-            .iter()
-            .filter(|t| t.input.ring.len() >= 2 && has_frame(t))
-            .max_by(|a, b| fps_of(&a.input.ring).total_cmp(&fps_of(&b.input.ring)))
-            .map(|t| (&t.input.ring, t.delay_us))
+        // Cameras at the same frame rate measure slightly differently, and the
+        // figures drift as frames arrive. Within 5 % of the fastest they count
+        // as equal and the first of them is taken, so one step follows the same
+        // camera as the last (their frames fall at different moments).
+        let usable = || self.tiles.iter().filter(|t| t.input.ring.len() >= 2 && has_frame(t));
+        let fastest = usable().map(|t| fps_of(&t.input.ring)).fold(0.0, f64::max);
+        usable().find(|t| fps_of(&t.input.ring) >= fastest * 0.95).map(|t| (&t.input.ring, t.delay_us))
     }
 
     pub fn tick(&mut self) -> View {

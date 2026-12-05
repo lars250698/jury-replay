@@ -189,6 +189,7 @@ fn german(en: &str) -> Option<&'static str> {
         "Playing in slow motion ({}×)" => "Wiedergabe in Zeitlupe ({}×)",
         "Playing" => "Wiedergabe",
         "Settings" => "Einstellungen",
+        "Timeline" => "Zeitleiste",
         "Click or press Esc to see all cameras" => "Anklicken oder Esc drücken für alle Kameras",
         "Click to enlarge" => "Zum Vergrößern anklicken",
         "now" => "jetzt",

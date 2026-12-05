@@ -209,6 +209,23 @@ fn back_and_frame_steps() {
 }
 
 #[test]
+fn frame_steps_stay_on_one_of_several_cameras_at_the_same_rate() {
+    // Two 30 fps cameras whose frames fall 10 ms apart; the second measures a
+    // touch faster. Steps follow the first: whole frames, no 10 ms hops.
+    let a = ring(T0, 33_333, T0 + 20_000 * MS);
+    let b = ring(T0 + 10 * MS, 33_300, T0 + 20_000 * MS);
+    let mut e = engine(vec![input(a), input(b)]);
+    e.act_at(Action::Seek(T0 + 300 * 33_333), T0); // on one of the first camera's frames
+    let mut pos = e.tick_at(T0).position.expect("a position");
+    for n in [1, 1, -1, -1, -1] {
+        e.act_at(Action::Step(n), T0);
+        let next = e.tick_at(T0).position.expect("a position");
+        assert!(((next - pos).abs() - 33_333).abs() <= 1, "a step of {n} moved {} µs", next - pos);
+        pos = next;
+    }
+}
+
+#[test]
 fn scrubbing_ends_on_the_last_requested_frame() {
     let r = ring(T0, 20 * MS, T0 + 30_000 * MS);
     let mut e = engine(vec![input(r)]);

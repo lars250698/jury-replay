@@ -21,6 +21,23 @@ proposes updates for the actions and the Rust dependencies once a month.
 
 For a version tag, a separate job signs the update files (see *Updates*).
 The installers are built without the signing key.
+
+The **UI tests** (`crates/app/src/e2e/`, workflow *E2E*) drive the whole
+app on macOS and Windows: the jury screen, every settings tab, the PIN,
+quitting, updates, and real sources started on the runner (SRT both ways
+round with a short clip from `crates/app/tests/fixtures`, and an NDI
+sender; the workflow installs the NDI SDK and the FFmpeg that ships). They
+compare screenshots with the references in `crates/app/tests/snapshots`. They run every night on
+`main` (skipped when `main` hasn't changed since the last nightly run that
+passed), on a pull request when you add the label **`e2e`** (add it again
+after new pushes), and with *Run workflow* on any branch. A failed
+screenshot comparison leaves the new screenshot and the difference in the
+run's **Artifacts**, together with the screens the tests saw. After an
+intended change of the screen, *Run workflow* with **Write new reference
+screenshots** ticked: the runners' new references are in the artifacts
+`e2e-references-macOS` and `-Windows`; check them, put them into
+`crates/app/tests/snapshots` and commit them.
+
 ## Making a release
 
 1. On GitHub → **Actions** → **Deploy** → **Run workflow**, keep the
