@@ -62,11 +62,18 @@ fn usage(msg: &str) -> ! {
 /// Does every tile show its ring's frame for `pos` (at the wanted scale)?
 fn in_sync(rings: &[Arc<Ring>], v: &View, pos: i64, focus: Option<usize>) -> bool {
     rings.iter().zip(&v.tiles).enumerate().all(|(i, (r, p))| {
-        let want = r.meta_at(pos).map(|m| m.seq);
+        let want = r.meta_at(pos);
         let scale = if focus == Some(i) { Scale::Full } else { Scale::Half };
         match (want, p) {
             (None, None) => true,
-            (Some(w), Some(p)) => p.seq == Some(w) && p.scale == scale,
+            (Some(w), Some(p)) if p.seq.is_none() => {
+                // Paused on a live picture: the engine keeps it while it is
+                // newer than the stored frame and not past the moment shown,
+                // i.e. until it is stored, or for good if the encoder had to
+                // drop it (a busy computer).
+                p.pts_us > w.pts_us && p.pts_us <= pos && p.scale == scale
+            }
+            (Some(w), Some(p)) => p.seq == Some(w.seq) && p.scale == scale,
             _ => false,
         }
     })
@@ -421,17 +428,20 @@ fn main() {
             fails.push(what);
         }
     };
-    // Memory: compare the first sample after the buffer has filled (window +
-    // 2 min) with the last one.
+    // Memory: after the buffer has filled (window + 2 min), the highest
+    // sample of the first half against the highest of the second. Peaks,
+    // not single samples: the system can take memory back for a moment
+    // (macOS compresses it), and such a dip isn't where the app stands.
     let warm = window as f64 + 120.0;
-    let after: Vec<&(f64, f64)> = rss.iter().filter(|(t, _)| *t >= warm).collect();
-    if let (Some(first), Some(last)) = (after.first(), after.last())
-        && after.len() >= 2
-    {
-        let growth = last.1 - first.1;
+    let after: Vec<f64> = rss.iter().filter(|(t, _)| *t >= warm).map(|(_, mb)| *mb).collect();
+    if after.len() >= 2 {
+        let (early, late) = after.split_at(after.len() / 2);
+        let peak = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
+        let (first, last) = (peak(early), peak(late));
+        let growth = last - first;
         check(
-            growth <= first.1 * 0.05 + 100.0,
-            format!("memory levels off: {:.0} MB after the buffer filled, {:.0} MB at the end ({growth:+.0} MB)", first.1, last.1),
+            growth <= first * 0.05 + 100.0,
+            format!("memory levels off: at most {first:.0} MB after the buffer filled, {last:.0} MB later ({growth:+.0} MB)"),
             false,
         );
     } else {
