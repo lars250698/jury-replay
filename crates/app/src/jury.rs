@@ -341,7 +341,9 @@ fn pill(ui: &mut egui::Ui, text: &str, size: f32, fg: Color32, bg: Color32, dot:
     let galley = ui.painter().layout_no_wrap(text.to_owned(), fonts::strong(size), fg);
     let dot_w = if dot.is_some() { size * 0.8 } else { 0.0 };
     let w = (galley.size().x + 32.0 + dot_w).max(min_w);
-    let (rect, _) = ui.allocate_exact_size(vec2(w, galley.size().y + 12.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, galley.size().y + 12.0), Sense::hover());
+    // Painted, not a label: name it for screen readers (and the UI tests).
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
     ui.painter().rect_filled(rect, 10.0, bg);
     if let Some(a) = dot {
         ui.painter().circle_filled(pos2(rect.left() + 16.0 + size * 0.25, rect.center().y), size * 0.22, bg.lerp_to_gamma(fg, a));

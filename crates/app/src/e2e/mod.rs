@@ -340,10 +340,14 @@ impl App {
         self.harness.query_all_by_label(label).next().unwrap_or_else(|| panic!("no {label:?} on screen")).rect()
     }
 
-    /// The tiles and the timeline: what moves on the jury screen.
+    /// What moves on the jury screen: the tiles, the timeline, and the
+    /// LIVE badge (its dot breathes).
     pub fn moving_parts(&self) -> Vec<Rect> {
         let mut r: Vec<Rect> = (0..self.state().pipeline.slots.len()).map(|i| self.rect_of(&self.camera(i))).collect();
         r.push(self.rect_of(i18n::tr("Timeline")));
+        if let Some(badge) = self.harness.query_all_by_label(i18n::tr("LIVE")).next() {
+            r.push(badge.rect());
+        }
         r
     }
 

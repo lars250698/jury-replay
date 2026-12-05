@@ -272,8 +272,8 @@ fn looks_right_without_cameras() {
     let mut app = App::start(0);
     app.wait(Duration::from_millis(300));
     assert!(app.state().pipeline.slots.is_empty());
-    let timeline = app.rect_of(i18n::tr("Timeline"));
-    app.snapshot("jury-no-cameras", &[timeline]);
+    let masked = app.moving_parts();
+    app.snapshot("jury-no-cameras", &masked);
 }
 
 #[test]
@@ -283,8 +283,8 @@ fn says_when_ndi_is_missing() {
     let mut app = l.start();
     app.wait(Duration::from_millis(300));
     assert!(app.state().pipeline.slots.is_empty());
-    let timeline = app.rect_of(i18n::tr("Timeline"));
-    app.snapshot("jury-ndi-missing", &[timeline]);
+    let masked = app.moving_parts();
+    app.snapshot("jury-ndi-missing", &masked);
 }
 
 #[test]
