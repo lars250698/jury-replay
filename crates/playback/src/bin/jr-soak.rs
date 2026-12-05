@@ -9,12 +9,19 @@
 //! action shows the right frames quickly, and the buffer holds its window.
 //!
 //! Usage: jr-soak [SOURCES] [--hours 8 | --minutes M] [--window 60]
-//!                [--every 60] [--csv soak.csv]
+//!                [--every 60] [--csv soak.csv] [--shared-machine]
 //! SOURCES (default: 4 synthetic 1080p30 cameras):
 //!   --ndi "HOST (Name)"     an NDI source by name (repeat, up to 4)
 //!   --ndi-auto [FILTER]     the first four NDI sources found
 //!   --synthetic N           N synthetic cameras
+//!   --size WxH              their picture size (default 1920x1080)
 //! --every: seconds between report lines (and between "lifts").
+//! --shared-machine: for a computer that isn't up to a meet, like a CI
+//!   runner. Checks what must hold however fast it is (memory levels off,
+//!   no restarts, the buffer holds its window, actions show the right
+//!   frames, live pictures don't freeze), with more time for actions and
+//!   live pictures, but not the speed checks (dropped frames, how quickly
+//!   actions settle, how old live pictures are, sync, slow frames).
 
 use std::fs::File;
 use std::io::Write;
@@ -30,6 +37,12 @@ const TICK: Duration = Duration::from_micros(16_667); // a 60 Hz display
 /// A live tile whose picture doesn't change for this long while its source
 /// is sending counts as a stall.
 const STALL_AFTER: Duration = Duration::from_secs(1);
+/// An action that doesn't show the right frames within this long counts as
+/// unsettled.
+const SETTLE_WITHIN: Duration = Duration::from_secs(2);
+/// On a shared machine, both get this much longer: a busy neighbour can
+/// hold a thread back for a moment without anything being wrong.
+const SHARED_GRACE: u32 = 5;
 /// A tick (one display frame of engine work) taking longer than this is slow.
 const SLOW_TICK: Duration = Duration::from_millis(50);
 
@@ -91,6 +104,8 @@ struct Soak {
     /// Per tile: picture id on screen and since when (for stall detection).
     last_change: Vec<(u64, Instant)>,
     rng: u64,
+    stall_after: Duration,
+    settle_within: Duration,
 }
 
 impl Soak {
@@ -123,7 +138,7 @@ impl Soak {
                     }
                     if p.id != self.last_change[i].0 {
                         self.last_change[i] = (p.id, Instant::now());
-                    } else if signal && self.last_change[i].1.elapsed() > STALL_AFTER {
+                    } else if signal && self.last_change[i].1.elapsed() > self.stall_after {
                         self.w.stalls += 1;
                         eprintln!("stall: camera {} shows the same live picture for {:?}", i + 1, self.last_change[i].1.elapsed());
                         self.last_change[i].1 = Instant::now();
@@ -156,7 +171,7 @@ impl Soak {
     fn act_and_settle(&mut self, a: Action, focus: Option<usize>) {
         self.e.act(a);
         let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(2) {
+        while t.elapsed() < self.settle_within {
             let v = self.tick();
             match v.position {
                 Some(pos) if in_sync(&self.rings, &v, pos, focus) => {
@@ -169,7 +184,7 @@ impl Soak {
             std::thread::sleep(Duration::from_millis(1));
         }
         self.w.unsettled += 1;
-        eprintln!("action {a:?} didn't show the right frames within 2 s");
+        eprintln!("action {a:?} didn't show the right frames within {:?}", self.settle_within);
     }
 
     /// What a jury does after a lift (takes about 20 s).
@@ -212,6 +227,8 @@ fn main() {
     let mut window = 60u64;
     let mut every = 60u64;
     let mut csv_path = "soak.csv".to_owned();
+    let mut size = (1920usize, 1080usize);
+    let mut shared = false;
     let mut it = std::env::args().skip(1).peekable();
     while let Some(k) = it.next() {
         let mut num = |what: &str| it.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or_else(|| usage(&format!("bad {what}")));
@@ -222,6 +239,15 @@ fn main() {
             "--every" => every = (num("--every") as u64).max(30),
             "--synthetic" => synthetic = num("--synthetic") as usize,
             "--csv" => csv_path = it.next().unwrap_or_else(|| usage("--csv needs a path")),
+            "--size" => {
+                let v = it.next().unwrap_or_default();
+                size = v
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .filter(|&(w, h): &(usize, usize)| w >= 16 && h >= 16 && w % 2 == 0)
+                    .unwrap_or_else(|| usage(&format!("bad --size {v:?} (like 1280x720)")));
+            }
+            "--shared-machine" => shared = true,
             "--ndi" => ndi_names.push(it.next().unwrap_or_else(|| usage("--ndi needs a name"))),
             "--ndi-auto" => {
                 ndi_auto = Some(match it.peek() {
@@ -252,7 +278,7 @@ fn main() {
     }
     if sources.is_empty() {
         for cam in 1..=synthetic.clamp(1, 4) as u8 {
-            sources.push(SourceKind::Synthetic { width: 1920, height: 1080, fps: 30, camera: cam });
+            sources.push(SourceKind::Synthetic { width: size.0, height: size.1, fps: 30, camera: cam });
         }
     }
     let inputs: Vec<InputConfig> =
@@ -265,7 +291,17 @@ fn main() {
     let rec = Recorder::start(&cfg, inputs, ndi.as_ref()).unwrap_or_else(|e| usage(&e));
     let rings: Vec<Arc<Ring>> = rec.inputs.iter().map(|i| i.ring.clone()).collect();
     let e = Engine::new(rec.inputs.iter().map(EngineInput::from).collect(), EngineConfig::default(), Arc::new(|| {}));
-    let mut s = Soak { rec, rings, e, w: Window::default(), last_change: vec![(0, Instant::now()); n], rng: 0x9E37_79B9_7F4A_7C15 };
+    let grace = if shared { SHARED_GRACE } else { 1 };
+    let mut s = Soak {
+        rec,
+        rings,
+        e,
+        w: Window::default(),
+        last_change: vec![(0, Instant::now()); n],
+        rng: 0x9E37_79B9_7F4A_7C15,
+        stall_after: STALL_AFTER * grace,
+        settle_within: SETTLE_WITHIN * grace,
+    };
 
     let mut csv = File::create(&csv_path).unwrap_or_else(|e| usage(&format!("{csv_path}: {e}")));
     let mut head = "elapsed_s,mem_mb,cpu_pct,max_tick_ms,slow_ticks,max_live_age_ms,max_skew_ms,max_settle_ms,unsettled,stalls".to_owned();
@@ -274,9 +310,10 @@ fn main() {
     }
     writeln!(csv, "{head}").unwrap();
     println!(
-        "soak: {} input(s), {:.1} h, window {window} s, report every {every} s, CSV {csv_path}",
+        "soak: {} input(s), {:.1} h, window {window} s, report every {every} s, CSV {csv_path}{}",
         n,
-        run.as_secs_f64() / 3600.0
+        run.as_secs_f64() / 3600.0,
+        if shared { ", shared machine (no speed checks)" } else { "" }
     );
 
     let start = Instant::now();
@@ -373,7 +410,12 @@ fn main() {
     // Verdict.
     println!("\nsummary after {:.2} h, {} lifts", start.elapsed().as_secs_f64() / 3600.0, tot.lifts);
     let mut fails = vec![];
-    let mut check = |ok: bool, what: String| {
+    // `speed`: how fast, only judged on a computer that is up to a meet.
+    let mut check = |ok: bool, what: String, speed: bool| {
+        if speed && shared {
+            println!("  --   {what} (not judged on a shared machine)");
+            return;
+        }
         println!("  {} {what}", if ok { "ok  " } else { "FAIL" });
         if !ok {
             fails.push(what);
@@ -390,25 +432,26 @@ fn main() {
         check(
             growth <= first.1 * 0.05 + 100.0,
             format!("memory levels off: {:.0} MB after the buffer filled, {:.0} MB at the end ({growth:+.0} MB)", first.1, last.1),
+            false,
         );
     } else {
         println!("  --   memory: run too short to judge (needs window + 2 min + two report intervals)");
     }
-    check(tot.stalls == 0, format!("no live stalls ({})", tot.stalls));
-    check(tot.unsettled == 0, format!("every action showed the right frames within 2 s ({} didn't)", tot.unsettled));
-    check(tot.max_settle < Duration::from_millis(500), format!("slowest action settled in {:.1} ms", tot.max_settle.as_secs_f64() * 1000.0));
-    check(tot.max_live_age_ms < 250.0, format!("live pictures at most {:.0} ms old", tot.max_live_age_ms));
-    check(tot.max_skew_ms < 100.0, format!("cameras within {:.1} ms of each other", tot.max_skew_ms));
-    check(tot.slow_ticks == 0, format!("no display frame needed more than 50 ms of engine work ({} did, slowest {:.1} ms)", tot.slow_ticks, tot.max_tick.as_secs_f64() * 1000.0));
+    check(tot.stalls == 0, format!("no live picture froze for {:?} ({})", s.stall_after, tot.stalls), false);
+    check(tot.unsettled == 0, format!("every action showed the right frames within {:?} ({} didn't)", s.settle_within, tot.unsettled), false);
+    check(tot.max_settle < Duration::from_millis(500), format!("slowest action settled in {:.1} ms", tot.max_settle.as_secs_f64() * 1000.0), true);
+    check(tot.max_live_age_ms < 250.0, format!("live pictures at most {:.0} ms old", tot.max_live_age_ms), true);
+    check(tot.max_skew_ms < 100.0, format!("cameras within {:.1} ms of each other", tot.max_skew_ms), true);
+    check(tot.slow_ticks == 0, format!("no display frame needed more than 50 ms of engine work ({} did, slowest {:.1} ms)", tot.slow_ticks, tot.max_tick.as_secs_f64() * 1000.0), true);
     for (i, input) in s.rec.inputs.iter().enumerate() {
         let st = &input.stats;
         let (cap, q, src) = (st.captured.load(Ordering::Relaxed), st.queue_dropped.load(Ordering::Relaxed), st.source_dropped.load(Ordering::Relaxed));
         let restarts = st.restarts.load(Ordering::Relaxed) + s.e.cache_stats(i).restarts;
         let span = input.ring.stats().span().as_secs_f64();
-        check(q + src == 0, format!("C{}: no dropped frames ({q} encoder, {src} NDI of {cap})", i + 1));
-        check(restarts == 0, format!("C{}: no restarts after internal errors ({restarts})", i + 1));
+        check(q + src == 0, format!("C{}: no dropped frames ({q} encoder, {src} NDI of {cap})", i + 1), true);
+        check(restarts == 0, format!("C{}: no restarts after internal errors ({restarts})", i + 1), false);
         if start.elapsed().as_secs() > window {
-            check(span >= window as f64 * 0.97, format!("C{}: buffer holds {span:.1} of {window} s", i + 1));
+            check(span >= window as f64 * 0.97, format!("C{}: buffer holds {span:.1} of {window} s", i + 1), false);
         }
     }
     s.rec.stop();
