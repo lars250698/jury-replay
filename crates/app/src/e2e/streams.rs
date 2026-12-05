@@ -36,7 +36,7 @@ fn check_stream(app: &mut App, name: &str) {
     app.wait_for_pictures();
     app.wait_for("the stream's size", Duration::from_secs(5), |a| a.health.inputs.first().and_then(|h| h.size) == Some((960, 540)));
     assert_pictures(app, name);
-    app.wait(Duration::from_secs(3));
+    app.wait_for_footage(Duration::from_secs(3));
     app.press(Key::Space);
     app.press(Key::ArrowLeft);
     assert_eq!(app.mode(), Mode::Paused);

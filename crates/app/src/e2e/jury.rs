@@ -6,7 +6,7 @@ use std::time::Duration;
 use eframe::egui::{Key, Rect, pos2};
 use playback::Mode;
 
-use super::{App, Launch, assert_pictures, color_at};
+use super::{App, Launch, assert_pictures, color_at, now_us};
 use crate::i18n::{self, Lang};
 use crate::jury::REPLAY_AMBER;
 
@@ -16,9 +16,12 @@ fn short_jumps(cameras: usize) -> App {
     l.config.controls.back_seconds = 1.0;
     let mut app = l.start();
     app.wait_for_pictures();
-    app.wait(Duration::from_secs(3));
+    app.wait_for_footage(Duration::from_secs(4));
     app
 }
+
+/// 1 s on the shared clock, µs.
+const SECOND: i64 = 1_000_000;
 
 /// Playback position on the shared clock, µs.
 fn position(app: &mut App) -> i64 {
@@ -41,14 +44,14 @@ fn pause_back_play_and_live_with_the_buttons() {
     let mut app = short_jumps(4);
     app.click("Pause");
     assert_eq!(app.mode(), Mode::Paused);
-    let before = app.behind();
+    // Positions, not the distance to live: live moves on meanwhile.
+    let p0 = position(&mut app);
     app.click("Back 1 s");
     app.click("Back 1 s");
-    let after = app.behind();
     assert_eq!(app.mode(), Mode::Paused);
-    assert!(after >= before + Duration::from_millis(1800), "back went from {before:?} to {after:?}");
+    assert_eq!(position(&mut app), p0 - 2 * SECOND, "two jumps back");
     app.click("Forward 1 s");
-    assert!(app.behind() < after, "forward didn't move towards live");
+    assert_eq!(position(&mut app), p0 - SECOND, "a jump forward");
     app.click("Play");
     assert_eq!(app.mode(), Mode::Playing);
     assert_pictures(&mut app, "playing");
@@ -61,13 +64,12 @@ fn the_keys_do_the_same() {
     let mut app = short_jumps(4);
     app.press(Key::Space);
     assert_eq!(app.mode(), Mode::Paused);
-    let start = app.behind();
+    let p0 = position(&mut app);
     app.press(Key::ArrowLeft);
     app.press(Key::J);
-    let back2 = app.behind();
-    assert!(back2 >= start + Duration::from_millis(1800), "← and J went from {start:?} to {back2:?}");
+    assert_eq!(position(&mut app), p0 - 2 * SECOND, "← and J");
     app.press(Key::ArrowRight);
-    assert!(app.behind() + Duration::from_millis(800) <= back2, "→ didn't jump forward");
+    assert_eq!(position(&mut app), p0 - SECOND, "→");
     app.press(Key::Space);
     assert_eq!(app.mode(), Mode::Playing);
     app.press(Key::S);
@@ -89,47 +91,61 @@ fn slow_motion_plays_at_half_speed() {
     let v = app.view();
     assert_eq!(v.mode, Mode::Playing);
     assert!(v.slow);
-    let p0 = position(&mut app);
+    // Against the time that really passed: a busy computer may take
+    // longer than asked for between the two readings.
+    let (t0, p0) = (now_us(), position(&mut app));
     app.wait(Duration::from_secs(2));
-    let moved = (position(&mut app) - p0) as f64 / 1e6;
-    assert!((0.7..=1.3).contains(&moved), "2 s of slow motion moved {moved:.2} s");
+    let (t1, p1) = (now_us(), position(&mut app));
+    let rate = (p1 - p0) as f64 / (t1 - t0) as f64;
+    assert!((0.45..=0.55).contains(&rate), "slow motion ran at {rate:.2}× ({} µs in {} µs)", p1 - p0, t1 - t0);
     // S again: normal speed.
     app.press(Key::S);
     assert!(!app.view().slow);
     assert_eq!(app.mode(), Mode::Playing);
 }
 
+/// The moment `n` frames from `pts` in camera 1's recording (negative =
+/// back). Frames aren't always 1/30 s apart: on a busy computer the
+/// recording drops frames the encoder can't keep up with.
+fn frames_from(app: &mut App, pts: i64, n: i64) -> i64 {
+    app.state().pipeline.recorder.inputs[0].ring.step_from(pts, n).expect("recorded frames").pts_us
+}
+
 #[test]
 fn frame_steps_with_the_keys() {
-    let mut app = short_jumps(4);
+    // One camera: it alone sets what "one frame" is.
+    let mut app = short_jumps(1);
     // Back a bit first: at the live edge there's nothing to step forward to.
     app.press(Key::Space);
     app.press(Key::ArrowLeft);
-    // The first step lands on a frame; from there each is one frame (30 fps).
+    // The first step lands on a frame; from there each is one recorded frame.
     app.press(Key::Period);
     let p0 = position(&mut app);
     app.press(Key::Period);
     let p1 = position(&mut app);
-    assert!((20_000..=50_000).contains(&(p1 - p0)), "a step forward moved {} µs", p1 - p0);
+    assert!(p1 > p0, "a step forward didn't move forward");
+    assert_eq!(p1, frames_from(&mut app, p0, 1), "a step forward didn't land on the next frame");
     app.press(Key::Comma);
     app.press(Key::Comma);
     let p2 = position(&mut app);
-    assert!((20_000..=50_000).contains(&(p0 - p2)), "two steps back ended {} µs before the start", p0 - p2);
+    assert_eq!(p2, frames_from(&mut app, p1, -2), "two steps back didn't land two frames back");
     assert_eq!(app.mode(), Mode::Paused);
 }
 
 #[test]
 fn the_wheel_steps_frames() {
-    let mut app = short_jumps(4);
+    let mut app = short_jumps(1);
     // Wheel up, away from you: back in time, which pauses.
     app.wheel(-1.0);
     assert_eq!(app.mode(), Mode::Paused);
     assert!(app.behind() < Duration::from_millis(500), "one notch went {:?} back", app.behind());
+    let start = position(&mut app);
     app.wheel(-3.0);
     let p0 = position(&mut app);
+    assert_eq!(p0, frames_from(&mut app, start, -3), "three notches back didn't land three frames back");
     app.wheel(2.0);
-    let moved = position(&mut app) - p0;
-    assert!((50_000..=90_000).contains(&moved), "two notches forward moved {moved} µs");
+    let p1 = position(&mut app);
+    assert_eq!(p1, frames_from(&mut app, p0, 2), "two notches forward didn't land two frames on");
 }
 
 #[test]
@@ -139,10 +155,15 @@ fn the_timeline_jumps_to_where_it_is_clicked() {
     // The track spans the buffer length (60 s), inset by 8 points.
     let (x0, x1) = (r.left() + 8.0, r.right() - 8.0);
     let x = x1 - (x1 - x0) * 2.0 / 60.0;
+    // 2 s before the moment of the click, which lies between these two.
+    app.step();
+    let before = now_us();
     app.click_at(pos2(x, r.top() + 15.0));
+    let after = now_us();
     assert_eq!(app.mode(), Mode::Paused);
-    let behind = app.behind();
-    assert!(behind > Duration::from_millis(1500) && behind < Duration::from_millis(2800), "clicked 2 s back, got {behind:?}");
+    let p = position(&mut app);
+    // A point on the track is about 30 ms: a little leeway either side.
+    assert!((before - 2 * SECOND - 300_000..=after - 2 * SECOND + 300_000).contains(&p), "clicked 2 s back, got {} ms before the click", (before - p) / 1000);
 }
 
 #[test]
@@ -192,9 +213,11 @@ fn back_to_live_when_idle() {
     let mut app = l.start();
     app.wait_for_pictures();
     app.click("Pause");
-    app.wait(Duration::from_secs(3));
-    assert_eq!(app.mode(), Mode::Paused, "went live too early");
-    app.wait_for("live after 5 s idle", Duration::from_secs(4), |a| a.pipeline.engine.mode() == Mode::Live);
+    let paused = std::time::Instant::now();
+    app.wait_for("live after 5 s idle", Duration::from_secs(20), |a| a.pipeline.engine.mode() == Mode::Live);
+    // Not too early: when it went live, at least the 5 s had passed.
+    let idle = paused.elapsed();
+    assert!(idle >= Duration::from_millis(4900), "went live after {idle:?} idle");
 }
 
 #[test]

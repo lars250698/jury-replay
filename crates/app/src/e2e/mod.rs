@@ -150,6 +150,31 @@ impl App {
         self.harness.step();
     }
 
+    /// Runs until `done` holds for the screen, failing after `timeout`.
+    pub fn wait_until(&mut self, what: &str, timeout: Duration, done: impl Fn(&App) -> bool) {
+        let end = Instant::now() + timeout;
+        while !done(self) {
+            assert!(Instant::now() < end, "timed out after {timeout:?} waiting for {what}");
+            self.harness.step();
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    /// Waits until a text containing `part` is on screen.
+    pub fn wait_for_text(&mut self, part: &str) {
+        self.wait_until(&format!("{part:?} on screen"), Duration::from_secs(10), |a| a.shows_part(part));
+    }
+
+    /// Waits until every camera has recorded `d` of footage. On a busy
+    /// computer recording falls behind the clock, so a plain wait isn't
+    /// enough.
+    pub fn wait_for_footage(&mut self, d: Duration) {
+        let us = d.as_micros() as i64;
+        self.wait_for(&format!("{d:?} of footage"), Duration::from_secs(30), move |app| {
+            app.pipeline.recorder.inputs.iter().all(|i| matches!((i.ring.oldest(), i.ring.newest()), (Some(o), Some(n)) if n.pts_us - o.pts_us >= us))
+        });
+    }
+
     /// Waits until every running camera has a picture on screen.
     pub fn wait_for_pictures(&mut self) {
         self.wait_for("pictures from all cameras", Duration::from_secs(30), |app| {
@@ -392,15 +417,31 @@ pub fn variation(img: &image::RgbaImage, r: Rect) -> f64 {
     (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / values.len().max(1) as f64).sqrt()
 }
 
-/// Asserts that every camera tile shows a picture.
+/// Asserts that every camera tile shows a picture, giving a busy computer
+/// a few seconds to get there.
 pub fn assert_pictures(app: &mut App, name: &str) {
-    let img = app.render(name);
-    for i in 0..app.state().pipeline.slots.len() {
-        let r = app.rect_of(&app.camera(i));
-        // The middle of the tile: below the name, clear of the edges.
-        let v = variation(&img, Rect::from_center_size(r.center(), r.size() * 0.6));
-        assert!(v > 10.0, "{} shows no picture (variation {v:.1})", app.camera(i));
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let img = app.render(name);
+        let blank: Vec<String> = (0..app.state().pipeline.slots.len())
+            .filter_map(|i| {
+                let r = app.rect_of(&app.camera(i));
+                // The middle of the tile: below the name, clear of the edges.
+                let v = variation(&img, Rect::from_center_size(r.center(), r.size() * 0.6));
+                (v <= 10.0).then(|| format!("{} (variation {v:.1})", app.camera(i)))
+            })
+            .collect();
+        if blank.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < end, "no picture on {}", blank.join(", "));
+        app.wait(Duration::from_millis(200));
     }
+}
+
+/// The shared clock that recording and playback run on, µs.
+pub fn now_us() -> i64 {
+    buffer::clock::now_us()
 }
 
 /// Is the pixel at `p` close to `c`?

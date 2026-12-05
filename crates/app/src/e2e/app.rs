@@ -106,6 +106,6 @@ fn developer_figures_on_request() {
     l.dev = true;
     let mut app = l.start();
     app.wait_for_pictures();
-    app.wait(Duration::from_millis(500));
-    assert!(app.shows_part("UI ") && app.shows_part(" fps"), "no developer figures");
+    app.wait_for_text(" fps");
+    assert!(app.shows_part("UI "), "no developer figures");
 }

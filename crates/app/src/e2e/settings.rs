@@ -2,8 +2,6 @@
 //! apply at once and those that restart recording, keys, language, and
 //! saving.
 
-use std::time::Duration;
-
 use eframe::egui::Key;
 use playback::Mode;
 
@@ -95,8 +93,7 @@ fn the_pin_keeps_the_settings_closed_until_it_is_right() {
     app.click("Open");
     assert!(!app.state().setup.open);
     app.assert_shows("Wrong PIN. One moment …");
-    app.wait(Duration::from_millis(1200));
-    app.assert_shows("Wrong PIN. Try again.");
+    app.wait_for_text("Wrong PIN. Try again.");
     app.type_pin("1234");
     app.click("Open");
     assert!(app.state().setup.open, "the right PIN didn't open the settings");
@@ -312,11 +309,11 @@ fn diagnostics_tell_what_runs() {
     app.wait_for_pictures();
     app.open_settings();
     app.click("Diagnostics");
-    app.wait(Duration::from_secs(1));
+    // The camera lines fill in as their figures arrive.
+    app.wait_for_text("signal ok");
     app.assert_shows(env!("CARGO_PKG_VERSION"));
     app.assert_shows("not available in this copy");
     app.assert_shows("Camera 2 (slot 2)");
-    assert!(app.shows_part("signal ok"), "no signal line");
     assert!(app.shows_part("not loaded in the UI tests"), "no NDI line");
 }
 
