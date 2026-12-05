@@ -126,14 +126,12 @@ jobs:
           if (-not $done) { throw "The NDI SDK installer didn't finish within 10 minutes (log above)" }
           if ($p.ExitCode -ne 0) { throw "The NDI SDK installer failed with exit code $($p.ExitCode)" }
           packaging/stage-ndi.ps1
-      # The FFmpeg build (packaging/build-ffmpeg.sh) only changes with the script.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: runner.os == 'macOS'
-        with:
-          path: target/ffmpeg
-          key: ffmpeg-macos-${{ hashFiles('packaging/build-ffmpeg.sh') }}
       # FFmpeg for network streams, linked statically (packaging/README.md,
       # "FFmpeg"). The built libraries are cached between runs.
+      - name: FFmpeg (macOS)
+        id: ffmpeg-macos
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/macos-ffmpeg
       - name: FFmpeg (Windows)
         id: ffmpeg
         if: runner.os == 'Windows'
@@ -144,7 +142,7 @@ jobs:
       # the previous FFmpeg into the installers.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ runner.os == 'macOS' && format('ffmpeg-{0}', hashFiles('packaging/build-ffmpeg.sh')) || steps.ffmpeg.outputs.key }}
+          key: ${{ steps.ffmpeg-macos.outputs.key || steps.ffmpeg.outputs.key }}
       # Fixed versions: change them on purpose (also in packaging/README.md
       # and the sign job).
       - name: Install cargo-packager
@@ -157,7 +155,6 @@ jobs:
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install jpeg-turbo pkgconf cmake
           packaging/package-macos.sh
       # The check job uses Homebrew's FFmpeg; this tests the one that ships.
       - name: Test the bundled FFmpeg (macOS)

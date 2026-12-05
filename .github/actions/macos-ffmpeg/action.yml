@@ -1,0 +1,44 @@
+name: FFmpeg (macOS)
+description: >-
+  Builds the static FFmpeg for network streams into target/ffmpeg
+  (packaging/build-ffmpeg.sh), or restores the libraries an earlier run
+  built, and points pkg-config at them for the following steps.
+
+# The build only changes with the script, which pins every version. The
+# cache is saved right after the build, not at the end of the job, so a
+# job that fails later (a failing test) doesn't lose it. Also installs the
+# Homebrew tools the app's build needs (libjpeg-turbo, pkg-config, CMake).
+outputs:
+  key:
+    description: >-
+      Changes whenever FFmpeg was built differently. Part of the Rust cache
+      key: Rust copies the static libraries into ffmpeg-sys-next's build, and
+      a cached one would otherwise keep the previous FFmpeg.
+    value: ${{ steps.key.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - name: Cache key
+      id: key
+      shell: bash
+      run: echo "key=ffmpeg-macos-${{ hashFiles('packaging/build-ffmpeg.sh') }}" >> "$GITHUB_OUTPUT"
+    - name: Build tools
+      shell: bash
+      run: brew install jpeg-turbo pkgconf cmake
+    - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      id: restore
+      with:
+        path: target/ffmpeg
+        key: ${{ steps.key.outputs.key }}
+    # Skips the work when the restored build matches the script.
+    - name: Build FFmpeg
+      shell: bash
+      run: |
+        packaging/build-ffmpeg.sh target/ffmpeg
+        echo "PKG_CONFIG_PATH=$PWD/target/ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
+    # Two jobs building at once can't both save; the second one only warns.
+    - if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: target/ffmpeg
+        key: ${{ steps.key.outputs.key }}

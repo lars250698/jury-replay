@@ -106,19 +106,10 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "The NDI SDK installer failed with exit code $($p.ExitCode)" }
       # The FFmpeg that ships, on both: the stream tests need SRT, which
       # Homebrew's FFmpeg lacks. Both builds are cached between runs.
-      - name: Build tools (macOS)
-        if: runner.os == 'macOS'
-        run: brew install jpeg-turbo pkgconf cmake
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: runner.os == 'macOS'
-        with:
-          path: target/ffmpeg
-          key: ffmpeg-macos-${{ hashFiles('packaging/build-ffmpeg.sh') }}
       - name: FFmpeg (macOS)
+        id: ffmpeg-macos
         if: runner.os == 'macOS'
-        run: |
-          packaging/build-ffmpeg.sh target/ffmpeg
-          echo "PKG_CONFIG_PATH=$PWD/target/ffmpeg/lib/pkgconfig" >> "$GITHUB_ENV"
+        uses: ./.github/actions/macos-ffmpeg
       - name: Build tools (Windows)
         if: runner.os == 'Windows'
         run: |
@@ -133,7 +124,7 @@ jobs:
       # libraries into ffmpeg-sys-next's build.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: e2e-${{ runner.os == 'macOS' && format('ffmpeg-{0}', hashFiles('packaging/build-ffmpeg.sh')) || steps.ffmpeg.outputs.key }}
+          key: e2e-${{ steps.ffmpeg-macos.outputs.key || steps.ffmpeg.outputs.key }}
       - name: UI tests
         shell: bash
         env:
