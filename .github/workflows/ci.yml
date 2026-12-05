@@ -17,9 +17,9 @@ on:
 # release). Actions are pinned to commits, since the release is built and
 # signed with them (.github/dependabot.yml keeps the pins current).
 #
-# The update signing key is only in the environment of the one step that
-# signs (sign job), which builds nothing: build scripts and installers in
-# the other jobs never see it.
+# The signing keys (Apple's Developer ID and the update key) are only in
+# the environment of the steps that sign (sign job), which build nothing:
+# build scripts and installers in the other jobs never see them.
 permissions:
   contents: read
 
@@ -150,7 +150,8 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about@0.9.3
-      # Without the update signing key: the sign job signs the update files.
+      # Signed ad hoc and without the update signing key: the sign job signs
+      # both for a release.
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -214,31 +215,88 @@ jobs:
         if: runner.os == 'Windows'
         run: packaging/test-installed.ps1 (Get-Item dist/*-setup.exe).FullName
 
-  # Signs the update files of a release (packaging/README.md, "Updates"),
-  # apart from the build: only the Sign step has the key, and it runs
-  # nothing but the pinned cargo-packager. Without the key it signs nothing
-  # and the release isn't offered as an update.
+  # Signs a release (packaging/README.md, "Signing" and "Updates"), apart
+  # from the build, which never sees a key:
+  # 1. the Mac app and DMG with the Developer ID, notarized by Apple
+  #    (packaging/sign-macos.sh runs only codesign, notarytool and hdiutil);
+  #    then the signed DMG is installed and tested like in the installed job;
+  # 2. the update files, by the pinned cargo-packager.
+  # Each key is only in its own step's environment. Without the Apple
+  # secrets the Mac app stays signed ad hoc; without the update key nothing
+  # is signed for updates and the release isn't offered as one.
   #
-  # The key's secrets live in the GitHub environment "release-signing"
+  # The secrets live in the GitHub environment "release-signing"
   # (Settings → Environments), which only this job uses; its protection
   # rules (e.g. a required reviewer) apply before the job starts.
   sign:
-    name: Sign updates
+    name: Sign
     needs: [package, installed]
     if: startsWith(github.ref, 'refs/tags/v')
     environment: release-signing
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
+      # For the scripts in packaging/.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
+      # A keychain of its own for the certificate, deleted at the end of
+      # the step.
+      - name: Sign and notarize (macOS)
+        id: apple
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [ -z "$MACOS_CERTIFICATE" ]; then
+            echo "::warning::No MACOS_CERTIFICATE secret: the Mac app stays signed ad hoc, and macOS warns when it's opened"
+            exit 0
+          fi
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpw=$(uuidgen)
+          trap 'security delete-keychain "$kc" 2>/dev/null; rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/api-key.p8"' EXIT
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpw" "$kc" >/dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          id=$(security find-identity -v -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
+          if [ -z "$id" ]; then
+            echo "::error::MACOS_CERTIFICATE holds no Developer ID Application certificate with its private key"
+            exit 1
+          fi
+          printf '%s' "$APPLE_API_KEY" > "$RUNNER_TEMP/api-key.p8"
+          MACOS_SIGNING_IDENTITY="$id" APPLE_API_KEY_PATH="$RUNNER_TEMP/api-key.p8" \
+            packaging/sign-macos.sh dist/*.app.tar.gz
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Test the signed app (macOS)
+        if: steps.apple.outputs.signed == 'true'
+        env:
+          REQUIRE_NOTARIZED: '1'
+        run: packaging/test-installed.sh dist/*.dmg
+      # Replaces the package job's Mac files for the release.
+      - if: steps.apple.outputs.signed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jury-replay-macOS
+          path: |
+            dist/*.dmg
+            dist/*.app.tar.gz
+          if-no-files-found: error
+          overwrite: true
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
       - name: Install cargo-packager
         run: cargo install cargo-packager --locked --version 0.11.8
-      - name: Sign
+      - name: Sign updates
         shell: bash
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}

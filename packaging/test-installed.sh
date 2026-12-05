@@ -65,6 +65,18 @@ cp -R "$mnt/Jury Replay.app" "$work/"
 hdiutil detach -quiet "$mnt"
 [ -x "$exe" ] || fail "no $exe in the DMG"
 codesign --verify --deep --strict "$app" || fail "the app's signature doesn't hold"
+# A Developer ID build (packaging/sign-macos.sh) must also pass Gatekeeper
+# with Apple's ticket stapled to it, which works offline. REQUIRE_NOTARIZED=1
+# (the release's sign job) fails an ad-hoc build too.
+if codesign -dvv "$app" 2>&1 | grep -q '^Authority=Developer ID Application'; then
+  echo "== Gatekeeper (Developer ID)"
+  xcrun stapler validate -q "$dmg" || fail "the DMG has no notarization ticket stapled to it"
+  xcrun stapler validate -q "$app" || fail "the app has no notarization ticket stapled to it"
+  spctl --assess --type open --context context:primary-signature -v "$dmg" || fail "Gatekeeper refuses the DMG"
+  spctl --assess --type execute -v "$app" || fail "Gatekeeper refuses the app"
+elif [ "${REQUIRE_NOTARIZED:-}" = 1 ]; then
+  fail "the app isn't signed with a Developer ID"
+fi
 
 echo "== A wrong argument ends it with exit code 2"
 set +e
