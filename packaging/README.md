@@ -37,9 +37,9 @@ packaging\test-installed.ps1 target\packages\Jury-Replay-<version>-windows-x64-s
 The Windows one replaces and removes an installed Jury Replay of the same
 user, and both open the app's window for a moment.
 
-For a version tag, a separate job signs the update files (see *Updates*),
-once the installed apps passed. The installers are built without the
-signing key.
+For a version tag, a separate job signs the Mac app with the Developer ID
+and the update files (see *Signing* and *Updates*), once the installed
+apps passed. The installers are built without any signing key.
 
 The **soak test** (workflow *Soak*) records two 720p test cameras for an
 hour on macOS and Windows every Sunday, or as long as you choose with *Run
@@ -183,10 +183,10 @@ it works (`crates/app/src/update.rs`):
 - Windows: the update is the setup `.exe`; it runs with a progress bar
   only, closes the app and starts the new version.
 - The package jobs build the update files without the key. For a version
-  tag, the **Sign updates** job downloads them and signs them with
+  tag, the **Sign** job downloads them, has the Mac app signed with the
+  Developer ID first (see *Signing*), and signs them with
   `cargo packager signer sign`; only that one step has the key in its
-  environment, and nothing in it compiles code or runs a downloaded
-  installer. The release job then writes `latest.json` and attaches
+  environment, and nothing in it compiles code or runs an installer. The release job then writes `latest.json` and attaches
   everything. (`package-macos.sh` still signs by itself when
   `UPDATE_SIGNING_KEY` is set, for building by hand.)
 
@@ -202,7 +202,8 @@ While `packaging/update-key.pub` is empty, updates are off: the app says
 2. Copy the contents of `~/jury-replay-update.key.pub` into
    `packaging/update-key.pub` and commit it.
 3. On GitHub → Settings → Environments, make the environment
-   `release-signing` (the `sign` job in `ci.yml` uses it) and add its
+   `release-signing` (the `sign` job in `ci.yml` uses it; the Developer
+   ID's secrets go there too, see *Signing*) and add its
    secrets `UPDATE_SIGNING_KEY` (the contents of `~/jury-replay-update.key`)
    and, if you set one, `UPDATE_SIGNING_KEY_PASSWORD`. Only that job can
    read them. Recommended: make yourself a required reviewer there, so
@@ -245,8 +246,10 @@ than rely on one installed on the computer. In return:
 - **Notice and link:** "NDI® is a registered trademark of Vizrt NDI AB" and
   a link to ndi.video, on the Inputs tab (where sources are chosen) and in
   the manuals.
-- **Third-party licences:** NDI's licence file sits next to the library
-  (`libndi_licenses.txt` / `Processing.NDI.Lib.Licenses.txt`).
+- **Third-party licences:** NDI's licence file goes with the library
+  (`libndi_licenses.txt` in `Contents/Resources` on macOS, where a signed
+  app keeps its non-code files; `Processing.NDI.Lib.Licenses.txt` next to
+  the library on Windows).
 - **Up to date:** releases must carry the latest NDI version. CI downloads
   the current NDI 6 SDK on every packaging run, so that's automatic; when
   packaging by hand, update the SDK first.
@@ -304,22 +307,83 @@ must support that FFmpeg version.
 
 ## Signing
 
-Without certificates the packages work but warn on first open:
+Unsigned, the packages work but warn on first open:
 
-- macOS: "unidentified developer" → right-click the app → **Open** once.
+- macOS (app signed ad hoc): "Apple could not verify …" → System Settings
+  → Privacy & Security → **Open Anyway** once (before macOS 15:
+  right-click the app → **Open**).
 - Windows: SmartScreen "Windows protected your PC" → **More info** →
   **Run anyway** once.
 
-To sign:
+### macOS: Developer ID and notarization
 
-- **macOS:** with an Apple Developer ID, run
-  `MACOS_SIGNING_IDENTITY="Developer ID Application: Name (TEAMID)" packaging/package-macos.sh`,
-  then notarize the `.dmg` with `xcrun notarytool submit … --wait` and
-  `xcrun stapler staple`. The bundled `libndi.dylib` is signed along with
-  the app.
-- **Windows:** with a code-signing certificate, sign the `.exe` with
-  `signtool sign /fd sha256 /tr <timestamp-url> /td sha256 …`, or set
-  cargo-packager's `windows.signing-command`.
+With a Developer ID, the release's **Sign** job signs the app and its
+DMG and has Apple notarize both (`packaging/sign-macos.sh`). Apple's
+ticket is stapled to the app and the DMG, so macOS opens them without a
+warning even offline, as at a venue; it only asks once whether to open an
+app downloaded from the internet. The job then installs the signed DMG
+and runs `test-installed.sh` on it with `REQUIRE_NOTARIZED=1`, which also
+asks Gatekeeper. Only after that it signs the update files, so the update
+is the notarized app.
+
+The signature also keeps macOS's permissions (camera, local network)
+across updates: they belong to the developer's signature, where with the
+ad-hoc signature each new version counted as a new app.
+
+The app is signed with the hardened runtime, which only loads libraries
+signed by the same team. The bundled `libndi.dylib` is signed along with
+it; an NDI runtime installed elsewhere on the computer can't be loaded
+by a Developer ID build (the bundled one is always found first).
+
+**Setting it up (once):**
+
+1. In the Apple Developer account (Certificates, Identifiers & Profiles →
+   Certificates → +), make a **Developer ID Application** certificate. Only
+   the account holder can. Make the request from Keychain Access on this
+   Mac (Certificate Assistant → Request a Certificate From a Certificate
+   Authority, saved to disk), download the certificate and open it, so it
+   lands in the login keychain with its private key.
+2. Check that it's there: `security find-identity -v -p codesigning`
+   lists "Developer ID Application: Name (TEAMID)".
+3. Export it with its private key from Keychain Access (My Certificates →
+   right-click → Export, as `.p12` with a password), then turn it into
+   text for GitHub: `base64 -i jury-replay-developer-id.p12 | pbcopy`.
+4. In App Store Connect → Users and Access → Integrations → App Store
+   Connect API, make a **team key** with the *Developer* role. Download
+   the `.p8` file (only possible once) and note its Key ID and the Issuer
+   ID shown above the list.
+5. In the GitHub environment `release-signing` (see *Updates*), add the
+   secrets:
+   - `MACOS_CERTIFICATE`: the base64 text from step 3;
+   - `MACOS_CERTIFICATE_PASSWORD`: its export password;
+   - `APPLE_API_KEY`: the contents of the `.p8` file;
+   - `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`.
+6. Keep the `.p12`, its password and the `.p8` in a password manager, then
+   delete the files.
+
+Without `MACOS_CERTIFICATE` the job only warns and the Mac app stays signed
+ad hoc.
+
+By hand, with the certificate in the keychain:
+
+```bash
+xcrun notarytool store-credentials jury-replay --key AuthKey_XXXX.p8 --key-id XXXX --issuer <issuer-id>
+```
+
+```bash
+MACOS_SIGNING_IDENTITY="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=jury-replay packaging/package-macos.sh
+```
+
+`SKIP_NOTARIZE=1` instead of `NOTARY_PROFILE` only signs, to try the
+signed app on this Mac (other Macs refuse it). The certificate runs out
+after five years: renew it and replace the two certificate secrets.
+Copies already installed keep working.
+
+### Windows
+
+With a code-signing certificate, sign the `.exe` with
+`signtool sign /fd sha256 /tr <timestamp-url> /td sha256 …`, or set
+cargo-packager's `windows.signing-command`.
 
 ## Third-party notices
 

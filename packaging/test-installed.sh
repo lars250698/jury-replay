@@ -64,7 +64,22 @@ hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "$dmg"
 cp -R "$mnt/Jury Replay.app" "$work/"
 hdiutil detach -quiet "$mnt"
 [ -x "$exe" ] || fail "no $exe in the DMG"
+for f in Frameworks/libndi.dylib Resources/libndi_licenses.txt Resources/THIRD-PARTY-NOTICES.txt; do
+  [ -f "$app/Contents/$f" ] || fail "no Contents/$f in the app"
+done
 codesign --verify --deep --strict "$app" || fail "the app's signature doesn't hold"
+# A Developer ID build (packaging/sign-macos.sh) must also pass Gatekeeper
+# with Apple's ticket stapled to it, which works offline. REQUIRE_NOTARIZED=1
+# (the release's sign job) fails an ad-hoc build too.
+if grep -q '^Authority=Developer ID Application' <<<"$(codesign -dvv "$app" 2>&1)"; then
+  echo "== Gatekeeper (Developer ID)"
+  xcrun stapler validate -q "$dmg" || fail "the DMG has no notarization ticket stapled to it"
+  xcrun stapler validate -q "$app" || fail "the app has no notarization ticket stapled to it"
+  spctl --assess --type open --context context:primary-signature -v "$dmg" || fail "Gatekeeper refuses the DMG"
+  spctl --assess --type execute -v "$app" || fail "Gatekeeper refuses the app"
+elif [ "${REQUIRE_NOTARIZED:-}" = 1 ]; then
+  fail "the app isn't signed with a Developer ID"
+fi
 
 echo "== A wrong argument ends it with exit code 2"
 set +e
@@ -81,7 +96,7 @@ pid=$!
 disown "$pid" # ended on purpose below: no "Terminated" from the shell
 wait_for_log "Jury Replay [0-9.]+ started" 30
 wait_for_log " NDI " 10
-grep -E " NDI " "$(log_file)" | grep -Fq "$app/Contents/" ||
+grep -Fq "$app/Contents/" <<<"$(grep -E " NDI " "$(log_file)")" ||
   fail "NDI didn't come from inside the app: $(grep -E ' NDI ' "$(log_file)")"
 # The first look comes a few seconds after the start; it fails (nothing
 # listens there), but only after the updater accepted this copy.

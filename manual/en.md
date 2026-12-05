@@ -108,9 +108,8 @@ page on GitHub (github.com/lars250698/jury-replay/releases) and install it.
 NDI comes with Jury Replay; nothing else needs to be installed.
 
 - **macOS:** open the `.dmg` and drag *Jury Replay* to *Applications*.
-  The first time, right-click it → **Open** → **Open** (macOS asks once
-  because the app isn't from the App Store). The `.dmg` also holds the
-  licence agreement.
+  The first time, macOS asks whether to open an app downloaded from the
+  internet: click **Open**. The `.dmg` also holds the licence agreement.
 - **Windows:** run `Jury-Replay-…-windows-x64-setup.exe`. If Windows says
   "Windows protected your PC", click **More info** → **Run anyway** (once).
   The installer shows the licence agreement, then installs for the current

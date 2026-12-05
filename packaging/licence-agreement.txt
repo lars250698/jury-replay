@@ -37,8 +37,8 @@ https://ndi.video
 
 The NDI software is copyright (C) Vizrt NDI AB (formerly NDI, Inc.).
 All rights reserved. Its third-party licences are in the file installed
-next to the NDI library (libndi_licenses.txt on macOS,
-Processing.NDI.Lib.Licenses.txt on Windows).
+with the NDI library (libndi_licenses.txt in the app's Contents/Resources
+on macOS, Processing.NDI.Lib.Licenses.txt next to it on Windows).
 
 For the NDI software, and for the NDI SDK, NDI products and the
 protocols they use, you may not, and may not let anyone else:

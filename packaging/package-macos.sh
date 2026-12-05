@@ -12,10 +12,10 @@
 # (https://ndi.video/for-developers/ndi-sdk/), whose library goes into the
 # app; NDI_SDK_DIR overrides where it is looked for.
 #
-# Signing: without MACOS_SIGNING_IDENTITY the app is signed ad hoc, so macOS
-# asks "unidentified developer" on first open (right-click → Open). With a
-# Developer ID ("Developer ID Application: Name (TEAMID)") it is signed with
-# the hardened runtime; notarize the .dmg afterwards with `xcrun notarytool`.
+# Signing: the app is signed ad hoc, so macOS warns on first open (see
+# README.md, "Signing"). With MACOS_SIGNING_IDENTITY (a Developer ID,
+# "Developer ID Application: Name (TEAMID)") and notarization credentials it
+# then runs packaging/sign-macos.sh, which signs and notarizes both files.
 #
 # Updates: it also writes the update, the app as .app.tar.gz. With
 # UPDATE_SIGNING_KEY (and UPDATE_SIGNING_KEY_PASSWORD if the key has one) it
@@ -46,31 +46,40 @@ fi
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(uname -m)
 
-# The NDI library and its third-party licences, in the app's own Frameworks
-# folder (the app looks there first; see crates/ndi/src/lib.rs).
+# The NDI library in the app's own Frameworks folder (the app looks there
+# first; see crates/ndi/src/lib.rs), its third-party licences in Resources:
+# with a Developer ID, everything in Frameworks must be signed code.
 sdk=${NDI_SDK_DIR:-"/Library/NDI SDK for Apple"}
 if [ ! -f "$sdk/lib/macOS/libndi.dylib" ]; then
     echo "NDI SDK not found in $sdk; install it from https://ndi.video/for-developers/ndi-sdk/" >&2
     exit 1
 fi
-mkdir -p "$app/Contents/Frameworks"
-cp "$sdk/lib/macOS/libndi.dylib" "$sdk/licenses/libndi_licenses.txt" "$app/Contents/Frameworks/"
+mkdir -p "$app/Contents/Frameworks" "$app/Contents/Resources"
+cp "$sdk/lib/macOS/libndi.dylib" "$app/Contents/Frameworks/"
+cp "$sdk/licenses/libndi_licenses.txt" "$app/Contents/Resources/"
 echo "bundled $(cat "$sdk/Version.txt")"
 
-# The entitlements let the app use cameras on this computer (needed with the
-# hardened runtime; harmless for the ad-hoc signature).
-if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
-    codesign --force --deep --options runtime --timestamp --entitlements packaging/entitlements.plist -s "$MACOS_SIGNING_IDENTITY" "$app"
-else
-    codesign --force --deep --entitlements packaging/entitlements.plist -s - "$app"
-fi
+# Ad hoc; sign-macos.sh signs it properly below when there's an identity.
+# The entitlements let the app use cameras on this computer (needed with
+# the hardened runtime of a Developer ID signature).
+codesign --force --deep --entitlements packaging/entitlements.plist -s - "$app"
 codesign --verify --deep --strict "$app"
 
-# The update: the finished (code-signed) app, packed with the .app folder at
-# the top, which is what the updater unpacks into /Applications.
+# The update: the finished app, packed with the .app folder at the top,
+# which is what the updater unpacks into /Applications.
 update="target/packages/Jury-Replay-$version-macos-$arch.app.tar.gz"
 rm -f "$update" "$update.sig"
 COPYFILE_DISABLE=1 tar -czf "$update" -C target/packages "Jury Replay.app"
+dmg="target/packages/Jury-Replay-$version-macos-$arch.dmg"
+packaging/make-dmg.sh "$app" "$dmg"
+
+if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
+    packaging/sign-macos.sh "$update"
+else
+    echo "built $dmg (signed ad hoc)"
+fi
+
+# Signed for updates last: the signature covers the final file.
 if [ -n "${UPDATE_SIGNING_KEY:-}" ]; then
     CARGO_PACKAGER_SIGN_PRIVATE_KEY="$UPDATE_SIGNING_KEY" \
         CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD="${UPDATE_SIGNING_KEY_PASSWORD:-}" \
@@ -79,17 +88,3 @@ if [ -n "${UPDATE_SIGNING_KEY:-}" ]; then
 else
     echo "built $update (not signed for updates)"
 fi
-
-# A plain disk image: the app and a shortcut to Applications to drag it to.
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
-cp -R "$app" "$stage/"
-ln -s /Applications "$stage/Applications"
-cp packaging/licence-agreement.txt "$stage/Licence Agreement.txt"
-dmg="target/packages/Jury-Replay-$version-macos-$arch.dmg"
-rm -f "$dmg"
-hdiutil create -quiet -volname "Jury Replay" -srcfolder "$stage" -fs HFS+ -format UDZO "$dmg"
-if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
-    codesign --force --timestamp -s "$MACOS_SIGNING_IDENTITY" "$dmg"
-fi
-echo "built $dmg"
