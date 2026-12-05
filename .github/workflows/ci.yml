@@ -188,6 +188,32 @@ jobs:
             target/packages/*.app.tar.gz
           if-no-files-found: error
 
+  # Installs what the package job built on a fresh runner (no NDI SDK, no
+  # Rust build), starts it with a test camera and checks it finds NDI inside
+  # itself, takes updates and records (packaging/test-installed.sh, .ps1).
+  # A release is only signed and published after this passed.
+  installed:
+    name: Installed app (${{ matrix.os }})
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jury-replay-${{ runner.os }}
+          path: dist
+      - name: Test (macOS)
+        if: runner.os == 'macOS'
+        run: packaging/test-installed.sh dist/*.dmg
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: packaging/test-installed.ps1 (Get-Item dist/*-setup.exe).FullName
+
   # Signs the update files of a release (packaging/README.md, "Updates"),
   # apart from the build: only the Sign step has the key, and it runs
   # nothing but the pinned cargo-packager. Without the key it signs nothing
@@ -198,7 +224,7 @@ jobs:
   # rules (e.g. a required reviewer) apply before the job starts.
   sign:
     name: Sign updates
-    needs: package
+    needs: [package, installed]
     if: startsWith(github.ref, 'refs/tags/v')
     environment: release-signing
     runs-on: ubuntu-latest
@@ -238,7 +264,7 @@ jobs:
 
   release:
     name: GitHub Release
-    needs: [package, sign]
+    needs: [package, installed, sign]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
