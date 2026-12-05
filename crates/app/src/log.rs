@@ -133,4 +133,27 @@ mod tests {
         assert_eq!(left, ["jury-replay-2026-01-04_10-00-00.log", "jury-replay-2026-01-05_10-00-00.log", "other.txt"]);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// The only test that opens a log file: the file is global, so the
+    /// rest of this test run logs into it too (in the temporary folder).
+    #[test]
+    fn the_log_file_records_messages_and_panics() {
+        let dir = std::env::temp_dir().join(format!("jr-log-file-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let file = init(&dir).expect("a log file");
+        assert_eq!(path(), Some(file.as_path()));
+        assert!(file.starts_with(&dir));
+        info("first line from the test");
+        warn("a warning from the test");
+        // After a crash at a meet, this line is the record of why.
+        install_panic_hook();
+        let crashed = std::thread::Builder::new().name("doomed".into()).spawn(|| panic!("on purpose")).unwrap().join();
+        assert!(crashed.is_err());
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("INFO   first line from the test"), "{text}");
+        assert!(text.contains("WARN   a warning from the test"), "{text}");
+        // The place: its folders are separated by / or \ depending on the system.
+        assert!(text.contains("ERROR  panic in thread doomed: on purpose at crates"), "{text}");
+        assert!(text.contains("log.rs:"), "{text}");
+    }
 }

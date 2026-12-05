@@ -42,7 +42,7 @@ const EXIT_UPDATED: i32 = 3;
 /// broken for good, e.g. the graphics driver; don't loop forever).
 const MAX_CRASHES: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
-const RESTART_DELAY: Duration = Duration::from_secs(1);
+const RESTART_DELAY: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 1000 });
 /// Set in the child: the file to beat in.
 const HEARTBEAT: &str = "JURY_REPLAY_HEARTBEAT";
 /// The app beats this often…
@@ -70,14 +70,29 @@ pub fn role() -> Role {
     }
     let Ok(exe) = std::env::current_exe() else { return Role::App };
     let args: Vec<String> = std::env::args().skip(1).collect();
+    supervise(&exe, &args, &[])
+}
+
+/// Runs `exe` with `args` (and `env` on top of this process's environment)
+/// as the watched app, again after each crash or freeze, until it ends for
+/// good.
+fn supervise(exe: &Path, args: &[String], env: &[(&str, &str)]) -> Role {
     let mut crashes: Vec<Instant> = Vec::new();
     let mut restarts = 0u32;
     let mut last_exit = String::new();
-    let beat_file = std::env::temp_dir().join(format!("jury-replay-{}.beat", std::process::id()));
+    // One file per watcher (the tests run several in one process).
+    static WATCHERS: AtomicU64 = AtomicU64::new(0);
+    let n = WATCHERS.fetch_add(1, Ordering::Relaxed);
+    let beat_file = std::env::temp_dir().join(format!("jury-replay-{}-{n}.beat", std::process::id()));
     loop {
         let _ = std::fs::remove_file(&beat_file);
-        let mut cmd = Command::new(&exe);
-        cmd.args(&args).env(CHILD, "1").env(HEARTBEAT, &beat_file);
+        let mut cmd = Command::new(exe);
+        cmd.args(args).envs(env.iter().copied()).env(CHILD, "1").env(HEARTBEAT, &beat_file);
+        // The tests' stand-in apps crash on purpose: keep that out of the
+        // test output.
+        if cfg!(test) {
+            cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        }
         if restarts > 0 {
             cmd.env(RESTARTS, restarts.to_string()).env(LAST_EXIT, &last_exit);
         }
@@ -93,7 +108,7 @@ pub fn role() -> Role {
             Ok(status) => {
                 if status.code() == Some(EXIT_UPDATED) {
                     let _ = std::fs::remove_file(&beat_file);
-                    return Role::Exit(start_fresh(&exe, &args));
+                    return Role::Exit(start_fresh(exe, args, env));
                 }
                 if !should_restart(&status) {
                     let _ = std::fs::remove_file(&beat_file);
@@ -288,7 +303,7 @@ pub fn restart() -> ! {
         std::process::exit(EXIT_UPDATED);
     }
     let code = match std::env::current_exe() {
-        Ok(exe) => start_fresh(&exe, &std::env::args().skip(1).collect::<Vec<_>>()),
+        Ok(exe) => start_fresh(&exe, &std::env::args().skip(1).collect::<Vec<_>>(), &[]),
         Err(e) => {
             eprintln!("update: couldn't find the app to start it again ({e})");
             1
@@ -299,8 +314,13 @@ pub fn restart() -> ! {
 
 /// Starts the (updated) program as a new, independent process; returns the
 /// exit code for this one.
-fn start_fresh(exe: &std::path::Path, args: &[String]) -> i32 {
-    match Command::new(exe).args(args).env_remove(CHILD).env_remove(RESTARTS).env_remove(LAST_EXIT).spawn() {
+fn start_fresh(exe: &std::path::Path, args: &[String], env: &[(&str, &str)]) -> i32 {
+    let mut cmd = Command::new(exe);
+    cmd.args(args).envs(env.iter().copied()).env_remove(CHILD).env_remove(RESTARTS).env_remove(LAST_EXIT);
+    if cfg!(test) {
+        cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    }
+    match cmd.spawn() {
         Ok(_) => 0,
         Err(e) => {
             eprintln!("update: couldn't start the new version ({e})");
@@ -389,6 +409,108 @@ mod tests {
         let mut b = Beats::default();
         b.look(Some(b"1".to_vec()));
         assert!((0..SILENT_LOOKS).any(|_| b.look(None)));
+    }
+
+    // The watcher with a real app: this test program started again, running
+    // only `scripted_app`, which does what the test's script says.
+    const SCRIPT: &str = "JR_WATCHDOG_TEST_SCRIPT";
+    const RECORD: &str = "JR_WATCHDOG_TEST_RECORD";
+
+    /// Watches `script` played by a real process; returns how it ended and
+    /// one line per run of the app (`restarts=N last=WHY`, or `fresh` for a
+    /// start outside the watcher).
+    fn supervise_script(script: &str) -> (Role, Vec<String>) {
+        let record = std::env::temp_dir().join(format!("jr-watchdog-{script}-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&record);
+        let exe = std::env::current_exe().unwrap();
+        let args = ["watchdog::tests::scripted_app", "--exact", "--test-threads=1"].map(String::from);
+        let role = supervise(&exe, &args, &[(SCRIPT, script), (RECORD, record.to_str().unwrap())]);
+        // A fresh start runs on its own: give it a moment to report.
+        let t = Instant::now();
+        let lines = loop {
+            let lines: Vec<String> = std::fs::read_to_string(&record).unwrap_or_default().lines().map(String::from).collect();
+            if !script.starts_with("update") || lines.iter().any(|l| l == "fresh") || t.elapsed() > Duration::from_secs(10) {
+                break lines;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let _ = std::fs::remove_file(&record);
+        (role, lines)
+    }
+
+    /// The app in the tests below; does nothing in a normal test run.
+    #[test]
+    fn scripted_app() {
+        let Some(script) = std::env::var_os(SCRIPT) else { return };
+        let record = std::env::var_os(RECORD).map(PathBuf::from).unwrap();
+        let note = |line: String| {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&record).unwrap();
+            writeln!(f, "{line}").unwrap();
+        };
+        if std::env::var_os(CHILD).is_none() {
+            note("fresh".into());
+            return;
+        }
+        let (restarts, last) = restarted().unwrap_or((0, String::new()));
+        note(format!("restarts={restarts} last={last}"));
+        match (script.to_str().unwrap(), restarts) {
+            ("crash-twice", 0 | 1) => panic!("crash on purpose"),
+            ("always-crash", _) => panic!("crash on purpose"),
+            ("freeze-once", 0) => {
+                // Beat once, then never again.
+                std::fs::write(std::env::var_os(HEARTBEAT).unwrap(), "1").unwrap();
+                std::thread::sleep(Duration::from_secs(60));
+            }
+            ("bad-command-line", _) => std::process::exit(EXIT_USAGE),
+            ("update", _) => std::process::exit(EXIT_UPDATED),
+            _ => {} // quits normally
+        }
+    }
+
+    fn exit_code(r: Role) -> Option<i32> {
+        match r {
+            Role::Exit(c) => Some(c),
+            Role::App => None,
+        }
+    }
+
+    #[test]
+    fn a_crashing_app_is_started_again_and_told_why() {
+        let (role, runs) = supervise_script("crash-twice");
+        assert_eq!(exit_code(role), Some(0), "{runs:?}");
+        assert_eq!(runs.len(), 3, "{runs:?}");
+        assert_eq!(runs[0], "restarts=0 last=");
+        assert_eq!(runs[2], "restarts=2 last=internal error (panic), exit code 101");
+    }
+
+    #[test]
+    fn the_watcher_gives_up_after_three_crashes_in_a_minute() {
+        let (role, runs) = supervise_script("always-crash");
+        assert_eq!(exit_code(role), Some(1));
+        assert_eq!(runs.len(), MAX_CRASHES, "{runs:?}");
+    }
+
+    #[test]
+    fn a_frozen_app_is_ended_and_started_again() {
+        let (role, runs) = supervise_script("freeze-once");
+        assert_eq!(exit_code(role), Some(0));
+        assert_eq!(runs.len(), 2, "{runs:?}");
+        assert!(runs[1].starts_with("restarts=1 last=not responding"), "{runs:?}");
+    }
+
+    #[test]
+    fn a_bad_command_line_isnt_retried() {
+        let (role, runs) = supervise_script("bad-command-line");
+        assert_eq!(exit_code(role), Some(EXIT_USAGE));
+        assert_eq!(runs.len(), 1, "{runs:?}");
+    }
+
+    #[test]
+    fn after_an_update_the_new_version_starts_on_its_own() {
+        let (role, runs) = supervise_script("update");
+        assert_eq!(exit_code(role), Some(0));
+        assert_eq!(runs, ["restarts=0 last=", "fresh"]);
     }
 
     // On Windows these decide alone whether the app restarts.
